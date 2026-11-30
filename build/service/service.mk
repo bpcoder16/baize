@@ -3,7 +3,7 @@
 
 OUTDIR ?= $(CURDIR)/output
 TEST_OUTDIR ?= $(CURDIR)/output-test
-SWAG_FLAGS ?= --outputTypes go
+SWAG_FLAGS ?= --outputTypes go --parseFuncBody
 export GO BINARY_NAME OPENAPI_MODULES OUTDIR TEST_OUTDIR BAIZE_TEMPLATE
 
 .PHONY: package package-test openapi build-release build-test check-release check-output

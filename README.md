@@ -116,7 +116,9 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 在服务装配中匿名导入宿主的 `openapi` 包，向 `httpboot.Gin` 传入同名模块。每个模块在 `openapi/<模块名>.go` 声明元信息，接口注释带 `@x-module-<模块名> true`。模板调用官方 Swag v1.16.6，给生成的 `*_docs.go` 加上 `with_openapi`。带标签的服务在所有运行模式提供文档，生产包剔除 Swag、接口描述和页面资源。
 
-单模块默认生成 Go 描述。多模块项目可在样例 Makefile 的 `include` 前设置 `OPENAPI_MODULES := app web admin` 和 `SWAG_FLAGS := --outputTypes go,json,yaml --parseFuncBody`。部署包输出目录可用 `OUTDIR` 和 `TEST_OUTDIR` 覆盖。两个输出目录必须非空、互不重合，也不能指向项目根目录或其上级。打包只覆盖本次同名文件。程序改名或示例配置移除后，旧文件在已有输出目录中保留。正式交付时给相应目标指定新的空目录，仅分发成功构建的内容。
+默认生成 Go 描述，并扫描文件中的独立接口注释块。多模块项目可在样例 Makefile 的 `include` 前设置 `OPENAPI_MODULES := app web admin`。命令行的 `SWAG_FLAGS` 可以覆盖整组默认参数。额外导出 JSON 和 YAML 时，可运行 `make openapi SWAG_FLAGS='--outputTypes go,json,yaml --parseFuncBody'`。
+
+部署包输出目录可用 `OUTDIR` 和 `TEST_OUTDIR` 覆盖。两个输出目录必须非空、互不重合，也不能指向项目根目录或其上级。打包只覆盖本次同名文件。程序改名或示例配置移除后，旧文件在已有输出目录中保留。正式交付时给相应目标指定新的空目录，仅分发成功构建的内容。
 
 `openapi/.baize-openapi.list` 每行记录一个生成文件名。所有模块都生成成功、且输出名称与手写文件无冲突后，才更新文档。移除模块或格式时只清理旧清单里对应的文件。显式设置 `OPENAPI_MODULES=` 会清空已登记的文档。旧工作区升级时，将 `.baize-openapi.json` 的 `Files` 数组逐项写入新清单，每行一个文件名，核对后移除旧清单。
 

@@ -9,8 +9,8 @@ BINARY_NAME ?= my-service
 # 每个模块名都应对应 openapi/<模块名>.go 和 httpboot.Gin 中登记的名称。
 OPENAPI_MODULES ?= v1
 
-# 默认只生成 Go 文档。需要额外导出 JSON 和 YAML 时，取消下一行的注释。
-# SWAG_FLAGS ?= --outputTypes go,json,yaml
+# 默认生成 Go 文档并扫描独立注释块。需要额外导出 JSON 和 YAML 时，取消下一行的注释。
+# SWAG_FLAGS ?= --outputTypes go,json,yaml --parseFuncBody
 
 # 以下规则自动定位并加载当前项目使用的 Baize 模板，通常可直接沿用。
 BAIZE_TEMPLATE ?= $(shell "$(GO)" list -f '{{.Dir}}/build/service' github.com/bpcoder16/baize)

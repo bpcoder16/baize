@@ -8,6 +8,16 @@ cd "$work"
 mkdir openapi
 printf 'module example.org/service\n' > go.mod
 printf 'package main\nfunc main() {}\n' > main.go
+cat > routes.go <<'GO'
+package main
+
+// @x-module-v1 true
+// @Router /standalone [get]
+
+// @x-module-v1 true
+// @Router /attached [get]
+func exampleHandler() {}
+GO
 printf '// @title V1\n// @version 1.0\npackage openapi\n' > openapi/v1.go
 printf '// @title V2\n// @version 2.0\npackage openapi\n' > openapi/v2.go
 export GOWORK=off
@@ -21,9 +31,13 @@ printf 'handwritten\n' > openapi/old_swagger.json
 docs
 grep -Fxq handwritten openapi/old_swagger.json
 [[ "$(head -n 1 openapi/v1_docs.go)" == '//go:build with_openapi' ]]
+if ! grep -Fq '"/standalone"' openapi/v1_docs.go; then
+    echo 'Default Swag flags should parse standalone route comments' >&2
+    exit 1
+fi
 printf 'v1_docs.go\n' > expected
 cmp expected openapi/.baize-openapi.list
-test ! -e openapi/v1_swagger.json
+[[ ! -e openapi/v1_swagger.json && ! -e openapi/v1_swagger.yaml ]]
 [[ ! -e output && ! -e output-test ]]
 cp openapi/v1_docs.go original
 printf '// @title Changed\n// @version 1.0\npackage openapi\n' > openapi/v1.go
@@ -53,13 +67,18 @@ chmod +x interrupted/mv
 if PATH="$PWD/interrupted:$PATH" docs OPENAPI_MODULES='v1 v2' SWAG_FLAGS='--outputTypes go,json,yaml'; then exit 1; fi
 [[ -f openapi/v1_swagger.json && ! -e openapi/v2_docs.go ]]
 
-docs OPENAPI_MODULES='v1 v2' SWAG_FLAGS='--outputTypes go,json,yaml --parseFuncBody'
+docs OPENAPI_MODULES='v1 v2' SWAG_FLAGS='--outputTypes go,json,yaml'
 for module in v1 v2; do
     test "$(grep -cx '//go:build with_openapi' "openapi/${module}_docs.go")" = 1
     test -s "openapi/${module}_swagger.json"
     test -s "openapi/${module}_swagger.yaml"
 done
 grep -q 'Changed' openapi/v1_docs.go
+grep -Fq '"/attached"' openapi/v1_swagger.json
+if grep -Fq '"/standalone"' openapi/v1_swagger.json; then
+    echo 'Command-line SWAG_FLAGS should replace the default parser options' >&2
+    exit 1
+fi
 printf '%s\n' v1_docs.go v1_swagger.json v1_swagger.yaml v2_docs.go v2_swagger.json v2_swagger.yaml > expected
 cmp expected openapi/.baize-openapi.list
 
