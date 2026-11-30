@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"slices"
 
 	"github.com/bpcoder16/baize/bootstrap"
+	"github.com/bpcoder16/baize/bootstrap/internal/drainprobe"
 	"github.com/bpcoder16/baize/constant"
 	"github.com/bpcoder16/pixiu/infra/apprun"
 	"github.com/bpcoder16/pixiu/infra/configx"
@@ -20,6 +22,7 @@ import (
 
 // 配置文件只接收可序列化的 Gin 选项，宿主路由在回调中注册。
 type ginConfig struct {
+	DrainProbes      bool            `mapstructure:"drainProbes"`
 	TrustedProxies   []string        `mapstructure:"trustedProxies"`
 	LoggerName       string          `mapstructure:"loggerName"`
 	RequireLogID     bool            `mapstructure:"requireLogID"`
@@ -75,6 +78,18 @@ func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule)
 	engine, err := ginx.New(engineConfig)
 	if err != nil {
 		return apprun.Service{}, fmt.Errorf("httpboot: create Gin engine from %q: %w", ginPath, err)
+	}
+	if cfg.DrainProbes {
+		ginx.RegisterIgnoredRoute(&engine.RouterGroup, http.MethodGet, "/health", func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		ginx.RegisterIgnoredRoute(&engine.RouterGroup, http.MethodGet, "/ready", func(c *gin.Context) {
+			if !drainprobe.Ready() {
+				c.Status(http.StatusServiceUnavailable)
+				return
+			}
+			c.Status(http.StatusOK)
+		})
 	}
 	if openAPIErr := registerOpenAPI(&engine.RouterGroup, modules); openAPIErr != nil {
 		return apprun.Service{}, fmt.Errorf("httpboot: register OpenAPI (generate and import the Swag documentation): %w", openAPIErr)

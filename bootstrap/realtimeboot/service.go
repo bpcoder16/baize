@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/bpcoder16/baize/bootstrap"
+	"github.com/bpcoder16/baize/bootstrap/internal/drainprobe"
 	"github.com/bpcoder16/baize/constant"
 	"github.com/bpcoder16/baize/service/realtime"
 	"github.com/bpcoder16/pixiu/infra/apprun"
@@ -19,11 +20,15 @@ import (
 	"github.com/bpcoder16/pixiu/infra/httpserver"
 )
 
-const readyPath = "/ready/ws"
+const (
+	healthPath = "/health"
+	readyPath  = "/ready"
+)
 
 type fileConfig struct {
-	HTTP httpserver.Config `mapstructure:",squash"`
-	Path string            `mapstructure:"path"`
+	DrainProbes bool              `mapstructure:"drainProbes"`
+	HTTP        httpserver.Config `mapstructure:",squash"`
+	Path        string            `mapstructure:"path"`
 }
 
 // Service 声明 realtime:<name>。启用时 Build 读取 realtime.<name>.yaml，再调用工厂。
@@ -45,11 +50,13 @@ func Service(name string, newServer func() (*realtime.Server, error)) bootstrap.
 			if cfg.HTTP.Addr == "" || strings.TrimSpace(cfg.HTTP.Addr) != cfg.HTTP.Addr {
 				return apprun.Service{}, fmt.Errorf("realtimeboot: %s requires addr without surrounding whitespace", filename)
 			}
+			// 探针开关只控制是否提供探针，两个路径始终保留。
 			if !strings.HasPrefix(cfg.Path, "/") || path.Clean(cfg.Path) != cfg.Path ||
-				strings.ContainsAny(cfg.Path, "{}?#% \t\r\n") || cfg.Path == readyPath {
-				return apprun.Service{}, fmt.Errorf("realtimeboot: %s requires a literal absolute path other than %s", filename, readyPath)
+				strings.ContainsAny(cfg.Path, "{}?#% \t\r\n") ||
+				cfg.Path == healthPath || cfg.Path == readyPath {
+				return apprun.Service{}, fmt.Errorf("realtimeboot: %s requires a literal absolute path other than %s or %s", filename, healthPath, readyPath)
 			}
-			s := &service{upgradePath: cfg.Path}
+			s := &service{upgradePath: cfg.Path, drainProbes: cfg.DrainProbes}
 			s.http, err = httpserver.New(cfg.HTTP, http.HandlerFunc(s.serveHTTP))
 			if err != nil {
 				return apprun.Service{}, fmt.Errorf("realtimeboot: create listener from %q: %w", filename, err)
@@ -74,6 +81,7 @@ func Service(name string, newServer func() (*realtime.Server, error)) bootstrap.
 }
 
 type service struct {
+	drainProbes bool
 	upgradePath string
 	http        *httpserver.Server
 	server      *realtime.Server
@@ -81,7 +89,8 @@ type service struct {
 }
 
 func (s *service) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != s.upgradePath && r.URL.Path != readyPath {
+	isProbe := s.drainProbes && (r.URL.Path == healthPath || r.URL.Path == readyPath)
+	if !isProbe && r.URL.Path != s.upgradePath {
 		http.NotFound(w, r)
 		return
 	}
@@ -90,15 +99,21 @@ func (s *service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if r.URL.Path == readyPath {
-		if s.server.Ready() {
-			w.WriteHeader(http.StatusNoContent)
-		} else {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
+	if !isProbe {
+		s.server.ServeHTTP(w, r)
 		return
 	}
-	s.server.ServeHTTP(w, r)
+
+	// 两个探针都检查 Realtime 运行状态，部署摘流只影响就绪探针。
+	if !s.server.Ready() || (r.URL.Path == readyPath && !drainprobe.Ready()) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == readyPath {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func (s *service) run() error {

@@ -142,6 +142,43 @@ cors:
 		t.Fatalf("停收后启动得到 %v", err)
 	}
 
+	check := func(path string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Fatalf("GET %s = %d, want %d", path, w.Code, want)
+		}
+	}
+	check("/ready", http.StatusNotFound)
+	t.Chdir(dir)
+	markerDir := filepath.Join("status", filepath.Base(os.Args[0]))
+	if err := os.MkdirAll(markerDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	write("gin.yaml", "drainProbes: true\n")
+	if _, err := decl.Build(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	check("/ready", http.StatusOK)
+	marker := filepath.Join(markerDir, "drain")
+	write(marker, "drain")
+	check("/ready", http.StatusServiceUnavailable)
+	check("/health", http.StatusOK)
+	if _, err := decl.Build(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	check("/ready", http.StatusServiceUnavailable)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	check("/ready", http.StatusOK)
+	if err := os.Remove(markerDir); err != nil {
+		t.Fatal(err)
+	}
+	write(markerDir, "not a directory")
+	check("/ready", http.StatusServiceUnavailable)
+
 	write("gin.yaml", "requireLogID: true\n")
 	if _, err := decl.Build(t.Context(), dir); err != nil {
 		t.Fatalf("通过 gin.yaml 启用 requireLogID：%v", err)

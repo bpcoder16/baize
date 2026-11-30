@@ -54,7 +54,19 @@ func TestBuildValidation(t *testing.T) {
 	if _, err := decl.Build(t.Context(), dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	for _, body := range []string{"path: /ws/app", "addr: ':0'\npath: /ready/ws", "addr: ':0'\npath: ws", "addr: ':0'\npath: /x/../a", "addr: ':0'\npath: /ws\nunknown: true", "addr: ':0'\npath: /ws\nmaxHeaderBytes: -1"} {
+	for _, body := range []string{
+		"path: /ws/app",
+		"addr: ':0'\npath: /health",
+		"addr: ':0'\npath: /ready",
+		"addr: ':0'\npath: /health\ndrainProbes: false",
+		"addr: ':0'\npath: /ready\ndrainProbes: false",
+		"addr: ':0'\npath: /health\ndrainProbes: true",
+		"addr: ':0'\npath: /ready\ndrainProbes: true",
+		"addr: ':0'\npath: ws",
+		"addr: ':0'\npath: /x/../a",
+		"addr: ':0'\npath: /ws\nunknown: true",
+		"addr: ':0'\npath: /ws\nmaxHeaderBytes: -1",
+	} {
 		writeConfig(t, dir, "realtime.app.yaml", body)
 		if _, err := decl.Build(t.Context(), dir); err == nil {
 			t.Fatalf("接受了配置 %q", body)
@@ -128,7 +140,8 @@ func TestDrainInFlightHandler(t *testing.T) {
 	if closeErr := reserve.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	writeConfig(t, dir, "realtime."+name+".yaml", "addr: '"+addr+"'\npath: /ws/app")
+	t.Chdir(dir)
+	writeConfig(t, dir, "realtime."+name+".yaml", "addr: '"+addr+"'\npath: /ws/app\ndrainProbes: true")
 	s, err := realtimeboot.Service(name, func() (*realtime.Server, error) {
 		return realtime.NewServer(realtime.Config{
 			Authenticate: func(context.Context, *http.Request) (realtime.ClientInfo, error) { return realtime.ClientInfo{}, nil },
@@ -162,6 +175,31 @@ func TestDrainInFlightHandler(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	defer c.Close()
+	checkStatus := func(path string, want int) {
+		t.Helper()
+		resp, err := http.Get("http://" + addr + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("GET %s = %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+	checkStatus("/ready/ws", http.StatusNotFound)
+	checkStatus("/health", http.StatusOK)
+	checkStatus("/ready", http.StatusNoContent)
+	markerDir := filepath.Join(dir, "status", filepath.Base(os.Args[0]))
+	if err := os.MkdirAll(markerDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, markerDir, "drain", "drain")
+	checkStatus("/health", http.StatusOK)
+	checkStatus("/ready", http.StatusServiceUnavailable)
+	if err := os.Remove(filepath.Join(markerDir, "drain")); err != nil {
+		t.Fatal(err)
+	}
+	checkStatus("/ready", http.StatusNoContent)
 	if writeErr := c.WriteMessage(websocket.TextMessage, []byte(`{"kind":1,"requestId":"r","scene":"test","action":"block","data":{}}`)); writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -171,6 +209,12 @@ func TestDrainInFlightHandler(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Handler 未进入")
 	}
+	// 在途处理器使 HTTP 监听继续运行，可单独观察 Realtime 停收后的探针。
+	if err := realtime.Named(name).Stop(); err != nil {
+		t.Fatal(err)
+	}
+	checkStatus("/health", http.StatusServiceUnavailable)
+	checkStatus("/ready", http.StatusServiceUnavailable)
 	if stopErr := s.Stop(); stopErr != nil {
 		t.Fatal(stopErr)
 	}

@@ -1,8 +1,12 @@
 # 与 app.yaml 放在同一目录，文件名为 realtime.<实例名>.yaml，实例名与代码声明一致。
 
-# WebSocket 独立监听，GET /ready/ws 用于就绪检查。
+# WebSocket 独立监听。/health 和 /ready 始终保留，即使关闭 drainProbes 也不能用作升级路径。
 addr: "127.0.0.1:8889"  # 必填，示例仅监听本机
 path: "/ws/app"         # 必填，WebSocket 升级路径，须以 / 开头
+
+# 仅启用时提供两个探针。Realtime 运行时 /health 返回 200，尚未运行或已停收时返回 503。
+# /ready 在 Realtime 运行且确认摘流标记不存在时返回 204，其余情况返回 503。
+drainProbes: false
 
 maxHeaderBytes: 65536  # 请求行和请求头的总字节数上限，默认 64 KiB
 
