@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+template=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+unset GOARCH
+export GOWORK=off GOFLAGS=-tags=with_openapi
+export OUTDIR="$work/output" TEST_OUTDIR="$work/output-test" OPENAPI_MODULES=v1
+
+# 三个构建入口只能依赖 Make、Shell、Go 和系统工具。
+mkdir "$work/no-python"
+printf '#!/bin/sh\necho "unexpected Python invocation" >&2\nexit 127\n' > "$work/no-python/python3"
+chmod +x "$work/no-python/python3"
+ln -s python3 "$work/no-python/python"
+export PATH="$work/no-python:$PATH"
+
+run_make() {
+    make -f Makefile BAIZE_TEMPLATE="$template" BINARY_NAME=example "$@"
+}
+
+# 宿主的 OpenAPI 前置规则在单独生成和打测试包时使用同一张 Make 依赖图。
+cp "$template/Makefile" Makefile
+cat >> Makefile <<'MAKE'
+.PHONY: prepare-spec
+openapi: prepare-spec
+prepare-spec:
+	@echo prepare-spec >> prepare.log
+MAKE
+
+printf 'module example.org/service\n' > go.mod
+printf 'package main\nfunc main() {}\n' > main.go
+mkdir openapi
+printf '// @title V1\n// @version 1.0\npackage openapi\n' > openapi/v1.go
+
+run_make check-release
+[[ ! -e output && ! -e output-test && ! -e openapi/v1_docs.go ]]
+
+# 单独编译只需要源码；并行执行时两个阶段必须各自使用正确的标签和输出目录。
+run_make -j2 build-release build-test
+grep -Fxq prepare-spec prepare.log
+release_info=$(go version -m output/bin/example)
+test_info=$(go version -m output-test/bin/example)
+[[ "$release_info" != *'-tags=with_openapi'* && "$test_info" == *'-tags=with_openapi'* ]]
+[[ "$release_info" == *'GOARCH=amd64'* && "$test_info" == *'GOARCH=amd64'* ]]
+[[ -s openapi/v1_docs.go && ! -e output/conf.example && ! -e output-test/conf.example ]]
+
+mkdir -p conf.example/nested/empty
+printf 'env:\n  runMode: "debug"\n' > conf.example/app.yaml
+printf 'template notes\n' > conf.example/nested/notes.txt
+printf 'hidden template\n' > conf.example/.example
+# 用新的输出目录，确保组包依赖会重新构建各自的程序。
+run_make -j2 package package-test openapi OUTDIR="$work/release" TEST_OUTDIR="$work/test"
+[[ "$(wc -l < prepare.log)" -eq 2 ]]
+cmp output/bin/example release/bin/example
+cmp output-test/bin/example test/bin/example
+for out in release test; do
+    diff -r conf.example "$out/conf.example"
+    [[ -x "$out/bin/control" && -x "$out/bin/supervise" && -d "$out/status/example" ]]
+    cmp "$template/supervise" "$out/bin/supervise"
+    grep -Fxq example "$out/bin/.binary-name"
+done
+
+# 两种程序都能单独交叉编译为 Linux arm64，测试版仍携带文档标签。
+run_make -j2 build-release build-test GOARCH=arm64 OUTDIR="$work/arm64" TEST_OUTDIR="$work/arm64-test"
+release_info=$(go version -m arm64/bin/example)
+test_info=$(go version -m arm64-test/bin/example)
+for info in "$release_info" "$test_info"; do
+    [[ "$info" == *'GOOS=linux'* && "$info" == *'GOARCH=arm64'* ]]
+done
+[[ "$release_info" != *'-tags=with_openapi'* && "$test_info" == *'-tags=with_openapi'* ]]
+
+# 完整部署包使用 amd64 supervise，须在写入产物前拒绝。
+for goal in package package-test; do
+    if run_make "$goal" GOARCH=arm64 OUTDIR="$work/rejected" TEST_OUTDIR="$work/rejected-test" >rejected.log 2>&1; then
+        echo "accepted arm64 deployment package" >&2
+        exit 1
+    fi
+    grep -q 'supervise' rejected.log
+    [[ ! -e rejected && ! -e rejected-test ]]
+done
+
+# 同一路径的不同写法不能混用；拒绝前不向该目录发布任何文件。
+mkdir real
+ln -s real alias
+if run_make package OUTDIR="$work/real/shared" TEST_OUTDIR="$work/alias/./shared"; then
+    echo 'accepted overlapping output directories' >&2
+    exit 1
+fi
+[[ ! -e real/shared ]]
+if run_make package OUTDIR="$work/real/new" TEST_OUTDIR="$work/missing/../alias/new/nested"; then exit 1; fi
+if run_make package BINARY_NAME=control; then exit 1; fi
+# 让未修复的旧实现也只会写入临时目录；危险值只通过校验测试检查。
+if run_make package OUTDIR="$work/release" TEST_OUTDIR=''; then exit 1; fi
+if run_make package OUTDIR="$work/release" TEST_OUTDIR=/; then exit 1; fi
+
+# 重打包只覆盖本次同名文件；旧程序、旧模板和用户文件均保留。
+printf 'first: true\n' > conf.example/retired.yaml
+run_make package
+touch output/keep-me output/conf.example/local.yaml
+mv conf.example/retired.yaml retired.yaml
+printf 'env: {runMode: debug}\n' > conf.example/app.yaml
+run_make package BINARY_NAME=renamed
+[[ -e output/keep-me && -x output/bin/renamed && -x output/bin/example ]]
+[[ -e output/conf.example/retired.yaml && -e output/conf.example/local.yaml ]]
+grep -Fxq renamed output/bin/.binary-name
+cmp conf.example/app.yaml output/conf.example/app.yaml
+cmp "$template/control" output/bin/control
+
+# 正式交付使用新的空目录，里面只应有本次的程序和示例配置。
+run_make package BINARY_NAME=renamed OUTDIR="$work/clean release"
+[[ -x "clean release/bin/renamed" && ! -e "clean release/bin/example" ]]
+[[ ! -e "clean release/conf.example/retired.yaml" && ! -e "clean release/.baize-package.json" ]]

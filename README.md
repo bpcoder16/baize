@@ -44,7 +44,7 @@ baize_dir=$(go list -m -f '{{.Dir}}' github.com/bpcoder16/baize)
 cp "$baize_dir/conf.example/gin.yaml" "$baize_dir/conf.example/http.yaml" conf/
 ```
 
-**2. 创建 `conf/app.yaml`。** 本例选择 `release` 模式，只注册业务路由。`debug` 和 `test` 模式还会加载应用生成的 Swag 接口文档。[完整配置模板](conf.example/app.yaml)
+**2. 创建 `conf/app.yaml`。** 本例用 `httpboot.Gin` 启动业务路由。[完整配置模板](conf.example/app.yaml)
 
 ```yaml
 env:
@@ -84,6 +84,45 @@ func main() {
 ```
 
 运行 `go run .`，在另一个终端执行 `curl http://127.0.0.1:8888/hello`，应收到 `hello`。按 Ctrl+C 结束服务。默认入口配置是 `./conf/app.yaml`，也可用 `go run . --conf /path/to/app.yaml` 指定。
+
+### HTTP 服务的构建与部署模板
+
+使用支持 `with_openapi` 的 Baize 和 Pixiu 版本。把样例 Makefile 复制到宿主根目录，设置 `BINARY_NAME` 和 `OPENAPI_MODULES`。宿主通过 Go 模块定位共享规则和脚本，使用已发布的模块或本地 `go.work` 均可。[样例 Makefile](build/service/Makefile) · [共享规则](build/service/service.mk)
+
+```sh
+baize_dir=$(go list -f '{{.Dir}}' github.com/bpcoder16/baize)
+cp -n "$baize_dir/build/service/Makefile" ./Makefile
+```
+
+在 Linux 或 macOS 的业务仓库根目录执行 GNU Make。构建使用 Go、GNU Make 和系统自带的 Shell、awk 等 Unix 工具。模板交叉编译服务，将 Baize 自带的 `control` 和 Linux amd64 版 `supervise` 安装到包内的 `bin/`，并将宿主的 `conf.example/` 整个目录原样复制到生产包和测试包。部署时在 `conf/app.yaml` 设置 `env.runMode`。宿主配置 HTTP 监听地址，控制脚本通过 `PORT_MAIN` 检查端口，默认 8888。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make package`（默认） | 直接输出 Linux amd64 生产包到 `output/` |
+| `make package-test` | 先生成文档，再使用 `with_openapi` 输出测试包到 `output-test/` |
+| `make openapi` | 仅生成文档到宿主的 `openapi/` |
+
+也可以单独运行各阶段。`make check-release` 检查生产编译依赖中是否含有 Swag。`make build-release` 先执行这项检查，再编译生产程序。
+`make build-test` 先执行 `openapi`，再编译带文档的程序。两个编译目标分别将程序写入对应输出目录的 `bin/`，控制程序和示例配置在组包阶段安装。
+
+单独编译默认面向 Linux amd64。编译 Linux arm64 服务程序时，使用独立目录，避免覆盖部署包中的同名程序。
+
+```sh
+make build-release GOARCH=arm64 OUTDIR=output-arm64
+make build-test GOARCH=arm64 TEST_OUTDIR=output-test-arm64
+```
+
+完整部署包依赖 Linux amd64 版 `supervise`，`package` 和 `package-test` 只接受 amd64 架构。
+
+在服务装配中匿名导入宿主的 `openapi` 包，向 `httpboot.Gin` 传入同名模块。每个模块在 `openapi/<模块名>.go` 声明元信息，接口注释带 `@x-module-<模块名> true`。模板调用官方 Swag v1.16.6，给生成的 `*_docs.go` 加上 `with_openapi`。带标签的服务在所有运行模式提供文档，生产包剔除 Swag、接口描述和页面资源。
+
+单模块默认生成 Go 描述。多模块项目可在样例 Makefile 的 `include` 前设置 `OPENAPI_MODULES := app web admin` 和 `SWAG_FLAGS := --outputTypes go,json,yaml --parseFuncBody`。部署包输出目录可用 `OUTDIR` 和 `TEST_OUTDIR` 覆盖。两个输出目录必须非空、互不重合，也不能指向项目根目录或其上级。打包只覆盖本次同名文件。程序改名或示例配置移除后，旧文件在已有输出目录中保留。正式交付时给相应目标指定新的空目录，仅分发成功构建的内容。
+
+`openapi/.baize-openapi.list` 每行记录一个生成文件名。所有模块都生成成功、且输出名称与手写文件无冲突后，才更新文档。移除模块或格式时只清理旧清单里对应的文件。显式设置 `OPENAPI_MODULES=` 会清空已登记的文档。旧工作区升级时，将 `.baize-openapi.json` 的 `Files` 数组逐项写入新清单，每行一个文件名，核对后移除旧清单。
+
+同一工作区一次生成一套文档。`make openapi` 和 `make package-test` 共用暂存目录 `openapi/.baize-openapi.tmp`，并发的第二次生成会报错。若进程被强制终止，确认生成进程已经退出后可删除残留的暂存目录再重试。
+
+修改模板后，在 Baize 根目录执行 `bash build/service/openapi_test.sh`、`bash build/service/package_test.sh` 和 `bash build/service/control_test.sh`，分别验证生成、打包及启停行为。
 
 ## 把组件接入自己的应用
 
@@ -148,6 +187,6 @@ plan := bootstrap.Plan{
 
 ## 开发与许可证
 
-在仓库根目录运行 `go build ./...` 构建，运行 `go test ./...` 测试。需要在真实服务上验证时，将 `BAIZE_OUTBOX_MYSQL_DSN`、`BAIZE_OUTBOX_POSTGRESQL_DSN` 或 `BAIZE_REDIS_TEST_ADDR` 指向对应的测试实例。
+在仓库根目录运行 `go build ./...` 构建，分别运行 `go test ./...` 和 `go test -tags=with_openapi ./...` 验证两种构建。需要在真实服务上验证时，将 `BAIZE_OUTBOX_MYSQL_DSN`、`BAIZE_OUTBOX_POSTGRESQL_DSN` 或 `BAIZE_REDIS_TEST_ADDR` 指向对应的测试实例。
 
 Baize 使用 Apache License 2.0。[许可证全文](LICENSE)

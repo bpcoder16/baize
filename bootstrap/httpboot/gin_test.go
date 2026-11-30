@@ -17,6 +17,9 @@ import (
 	"github.com/swaggo/swag"
 )
 
+// 带标签的测试文件会启用文档断言，预期与运行模式无关。
+var wantOpenAPI bool
+
 func TestGin(t *testing.T) {
 	// 每种模式独立初始化一次进程环境和 Swag 注册表。
 	mode := os.Getenv("BAIZE_TEST_HTTP_MODE")
@@ -50,11 +53,14 @@ func TestGin(t *testing.T) {
 	}
 	var engine *gin.Engine
 	calls := 0
+	appModule := ginx.OpenAPIModule{Name: "app", Title: "App"}
+	modules := []ginx.OpenAPIModule{appModule}
 	decl := httpboot.Gin(func(r *gin.Engine) {
 		calls++
 		engine = r
 		r.GET("/probe", func(c *gin.Context) { c.Status(http.StatusNoContent) })
-	}, ginx.OpenAPIModule{Name: "app", Title: "App"})
+	}, modules...)
+	modules[0].Name = "changed"
 	if decl.Name != "http" || calls != 0 {
 		t.Fatalf("声明服务时名称 %q，注册路由 %d 次", decl.Name, calls)
 	}
@@ -67,12 +73,16 @@ func TestGin(t *testing.T) {
 		t.Fatalf("未知 Gin 配置字段得到 %v", err)
 	}
 	write("gin.yaml", "disableAccessLog: true\n")
-	if mode != env.RunModeRelease {
-		if _, err := decl.Build(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "app") {
-			t.Fatalf("缺少命名文档时得到 %v", err)
+	_, missingDocErr := httpboot.Gin(nil, appModule).Build(t.Context(), dir)
+	if wantOpenAPI {
+		if missingDocErr == nil || !strings.Contains(missingDocErr.Error(), appModule.Name) {
+			t.Fatalf("缺少命名文档时得到 %v", missingDocErr)
 		}
-		swag.Register("app", &swag.Spec{SwaggerTemplate: `{"swagger":"2.0","paths":{}}`})
+	} else if missingDocErr != nil {
+		t.Fatalf("无标签构建在未登记文档时启动失败: %v", missingDocErr)
 	}
+	// 模拟其他包已经登记文档，两种构建使用相同的 Swag 注册表。
+	swag.Register(appModule.Name, &swag.Spec{SwaggerTemplate: `{"swagger":"2.0","paths":{}}`})
 	write("http.yaml", "readHeaderTimeout: -1s\n")
 	if _, err := decl.Build(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "http.yaml") {
 		t.Fatalf("无效的 HTTP 超时得到 %v", err)
@@ -108,13 +118,13 @@ cors:
 	if preflight.Code != http.StatusNoContent || preflight.Header().Get("Access-Control-Max-Age") != "600" {
 		t.Fatalf("预检响应 %d %v", preflight.Code, preflight.Header())
 	}
-	for _, path := range []string{"/probe", "/docs", "/docs/app", "/openapi/app.json"} {
+	for _, path := range []string{"/probe", "/docs", "/docs/app", "/openapi/app.json", "/docs/assets/openapi.js"} {
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		want := http.StatusOK
 		if path == "/probe" {
 			want = http.StatusNoContent
-		} else if mode == env.RunModeRelease {
+		} else if !wantOpenAPI {
 			want = http.StatusNotFound
 		}
 		if w.Code != want {

@@ -31,8 +31,8 @@ type ginConfig struct {
 
 // Gin 声明名为 http 的服务。Build 在启动阶段串行设置 Gin 模式，从入口配置同目录
 // 读取 gin.yaml 和 http.yaml，并调用 register 注册业务路由。register 可以为 nil。
-// debug/test 提供已注册的 Swag 文档，模块顺序决定导航顺序，省略时使用默认文档。
-// release 仅提供业务路由。监听从 Run 开始，排空由白泽的服务管理器统一负责。
+// with_openapi 构建提供已注册的文档，模块顺序决定导航顺序，省略时使用默认文档。
+// 监听从 Run 开始，排空由白泽的服务管理器统一负责。
 func Gin(register func(*gin.Engine), modules ...ginx.OpenAPIModule) bootstrap.Service {
 	modules = slices.Clone(modules)
 	return bootstrap.Service{
@@ -76,10 +76,8 @@ func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule)
 	if err != nil {
 		return apprun.Service{}, fmt.Errorf("httpboot: create Gin engine from %q: %w", ginPath, err)
 	}
-	if mode != env.RunModeRelease {
-		if err = ginx.RegisterOpenAPI(&engine.RouterGroup, modules...); err != nil {
-			return apprun.Service{}, fmt.Errorf("httpboot: register OpenAPI (generate and import the Swag documentation): %w", err)
-		}
+	if openAPIErr := registerOpenAPI(&engine.RouterGroup, modules); openAPIErr != nil {
+		return apprun.Service{}, fmt.Errorf("httpboot: register OpenAPI (generate and import the Swag documentation): %w", openAPIErr)
 	}
 	server, err := httpserver.New(*httpCfg, engine)
 	if err != nil {
