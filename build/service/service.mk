@@ -17,8 +17,9 @@ build-release: override tags :=
 build-test: override tags := with_openapi
 
 # 目标平台只作用于服务编译和相同条件下的依赖检查。
+export service_goos := $(or $(GOOS),linux)
 export service_goarch := $(or $(GOARCH),amd64)
-linux_go = GOOS=linux GOARCH="$$service_goarch" GOAMD64=v1 CGO_ENABLED=0 "$$GO"
+target_go = GOOS="$$service_goos" GOARCH="$$service_goarch" GOAMD64=v1 CGO_ENABLED=0 "$$GO"
 
 # 已存在的符号链接按物理路径解析，尚未创建的子目录也参与重叠检查。
 check-output:
@@ -47,7 +48,7 @@ check-output:
 	fi
 
 check-release:
-	@deps=$$($(linux_go) list -tags= -deps .) || exit $$?; \
+	@deps=$$($(target_go) list -tags= -deps .) || exit $$?; \
 	if printf '%s\n' "$$deps" | grep -Fxq 'github.com/swaggo/swag'; then \
 		echo "Production depends on Swag; check untagged imports and generated files." >&2; exit 1; \
 	fi
@@ -91,10 +92,10 @@ openapi:
 # 显式指定标签，避免生产包从 GOFLAGS 继承 with_openapi。
 build-release build-test:
 	mkdir -p "$(out)/bin"
-	$(linux_go) build -tags="$(tags)" -o "$(out)/bin/$$BINARY_NAME" .
+	$(target_go) build -tags="$(tags)" -o "$(out)/bin/$$BINARY_NAME" .
 
-# 随包的 supervise 是 Linux amd64 程序。其他架构只提供单独编译目标。
-ifeq ($(service_goarch),amd64)
+# 随包的 supervise 是 Linux amd64 程序。其他平台只提供单独编译目标。
+ifeq ($(service_goos)/$(service_goarch),linux/amd64)
 package: build-release
 package-test: build-test
 
@@ -106,5 +107,5 @@ package package-test:
 	printf '%s\n' "$$BINARY_NAME" > "$(out)/bin/.binary-name"
 else
 package package-test:
-	$(error Deployment packages require GOARCH=amd64 for supervise. Use build-release or build-test to compile the service binary)
+	$(error Deployment packages require GOOS=linux GOARCH=amd64 for supervise. Use build-release or build-test to compile the service binary)
 endif

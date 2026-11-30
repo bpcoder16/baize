@@ -105,14 +105,14 @@ cp -n "$baize_dir/build/service/Makefile" ./Makefile
 也可以单独运行各阶段。`make check-release` 检查生产编译依赖中是否含有 Swag。`make build-release` 先执行这项检查，再编译生产程序。
 `make build-test` 先执行 `openapi`，再编译带文档的程序。两个编译目标分别将程序写入对应输出目录的 `bin/`，控制程序和示例配置在组包阶段安装。
 
-单独编译默认面向 Linux amd64。编译 Linux arm64 服务程序时，使用独立目录，避免覆盖部署包中的同名程序。
+单独编译默认面向 `linux/amd64`。`build-release` 和 `build-test` 都可以通过 `GOOS`、`GOARCH` 选择目标平台。为各平台指定独立的输出目录可以保留每次编译的程序。
 
 ```sh
-make build-release GOARCH=arm64 OUTDIR=output-arm64
-make build-test GOARCH=arm64 TEST_OUTDIR=output-test-arm64
+make build-release GOOS=linux GOARCH=arm64 OUTDIR=output-linux-arm64
+make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 ```
 
-完整部署包依赖 Linux amd64 版 `supervise`，`package` 和 `package-test` 只接受 amd64 架构。
+完整部署包依赖 Linux amd64 版 `supervise`，`package` 和 `package-test` 只接受 `linux/amd64`。
 
 在服务装配中匿名导入宿主的 `openapi` 包，向 `httpboot.Gin` 传入同名模块。每个模块在 `openapi/<模块名>.go` 声明元信息，接口注释带 `@x-module-<模块名> true`。模板调用官方 Swag v1.16.6，给生成的 `*_docs.go` 加上 `with_openapi`。带标签的服务在所有运行模式提供文档，生产包剔除 Swag、接口描述和页面资源。
 

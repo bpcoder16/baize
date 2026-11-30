@@ -5,7 +5,7 @@ template=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-unset GOARCH
+unset GOOS GOARCH
 export GOWORK=off GOFLAGS=-tags=with_openapi
 export OUTDIR="$work/output" TEST_OUTDIR="$work/output-test" OPENAPI_MODULES=v1
 
@@ -43,7 +43,9 @@ grep -Fxq prepare-spec prepare.log
 release_info=$(go version -m output/bin/example)
 test_info=$(go version -m output-test/bin/example)
 [[ "$release_info" != *'-tags=with_openapi'* && "$test_info" == *'-tags=with_openapi'* ]]
-[[ "$release_info" == *'GOARCH=amd64'* && "$test_info" == *'GOARCH=amd64'* ]]
+for info in "$release_info" "$test_info"; do
+    [[ "$info" == *'GOOS=linux'* && "$info" == *'GOARCH=amd64'* ]]
+done
 [[ -s openapi/v1_docs.go && ! -e output/conf.example && ! -e output-test/conf.example ]]
 
 mkdir -p conf.example/nested/empty
@@ -62,23 +64,32 @@ for out in release test; do
     grep -Fxq example "$out/bin/.binary-name"
 done
 
-# 两种程序都能单独交叉编译为 Linux arm64，测试版仍携带文档标签。
-run_make -j2 build-release build-test GOARCH=arm64 OUTDIR="$work/arm64" TEST_OUTDIR="$work/arm64-test"
-release_info=$(go version -m arm64/bin/example)
-test_info=$(go version -m arm64-test/bin/example)
-for info in "$release_info" "$test_info"; do
-    [[ "$info" == *'GOOS=linux'* && "$info" == *'GOARCH=arm64'* ]]
+# 单独编译以请求的平台为准，只有测试版携带文档标签。
+for os in linux darwin; do
+    run_make -j2 build-release build-test GOOS="$os" GOARCH=arm64 \
+        OUTDIR="$work/$os-arm64" TEST_OUTDIR="$work/$os-arm64-test"
+    release_info=$(go version -m "$os-arm64/bin/example")
+    test_info=$(go version -m "$os-arm64-test/bin/example")
+    for info in "$release_info" "$test_info"; do
+        if [[ "$info" != *"GOOS=$os"* || "$info" != *'GOARCH=arm64'* ]]; then
+            echo "expected $os/arm64, got: $info" >&2
+            exit 1
+        fi
+    done
+    [[ "$release_info" != *'-tags=with_openapi'* && "$test_info" == *'-tags=with_openapi'* ]]
 done
-[[ "$release_info" != *'-tags=with_openapi'* && "$test_info" == *'-tags=with_openapi'* ]]
 
-# 完整部署包使用 amd64 supervise，须在写入产物前拒绝。
+# 完整部署包使用 Linux amd64 supervise，系统或架构不匹配均须在写入前拒绝。
 for goal in package package-test; do
-    if run_make "$goal" GOARCH=arm64 OUTDIR="$work/rejected" TEST_OUTDIR="$work/rejected-test" >rejected.log 2>&1; then
-        echo "accepted arm64 deployment package" >&2
-        exit 1
-    fi
-    grep -q 'supervise' rejected.log
-    [[ ! -e rejected && ! -e rejected-test ]]
+    for platform in linux/arm64 darwin/amd64; do
+        if run_make "$goal" GOOS="${platform%/*}" GOARCH="${platform#*/}" \
+            OUTDIR="$work/rejected" TEST_OUTDIR="$work/rejected-test" >rejected.log 2>&1; then
+            echo "accepted $platform deployment package" >&2
+            exit 1
+        fi
+        grep -q 'supervise' rejected.log
+        [[ ! -e rejected && ! -e rejected-test ]]
+    done
 done
 
 # 同一路径的不同写法不能混用；拒绝前不向该目录发布任何文件。
