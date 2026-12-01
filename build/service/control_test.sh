@@ -32,6 +32,9 @@ cat > "${WORK_DIR}/bin/supervise" <<'SUPERVISE'
 printf '%s\n' "${PWD}" > "${WORK_DIR}/supervise.cwd"
 printf '%s\n' "$@" > "${WORK_DIR}/supervise.args"
 printf 'start\n' >> "${WORK_DIR}/supervise.calls"
+if [[ ${MOCK_LAUNCH_FAIL:-0} == 1 ]]; then
+    exit 1
+fi
 touch "${WORK_DIR}/supervise.running"
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -107,8 +110,9 @@ kill() {
         900002) marker="${WORK_DIR}/service.running" ;;
         *)
             [[ "${signal}" == "-0" ]] || return 1
-            builtin kill -0 "${pid}" 2>/dev/null || [[ -f "${WORK_DIR}/supervise.running" ]]
-            return $?
+            # 启动进程退出后，守护进程保留不同的 PID。
+            wait "${pid}" 2>/dev/null
+            return 1
             ;;
     esac
     if [[ "${signal}" == "-0" ]]; then
@@ -135,11 +139,6 @@ sleep() {
             rm -f "${WORK_DIR}/service.running" "${WORK_DIR}/terminating"
         fi
     else
-        # 首次等待让模拟的 supervise 写完标记，后续轮询按模拟秒数推进。
-        if [[ -n "$!" && -z "${MOCK_SUPERVISOR_PID:-}" ]]; then
-            MOCK_SUPERVISOR_PID=$!
-            wait "${MOCK_SUPERVISOR_PID}"
-        fi
         MOCK_START_SECONDS=$((${MOCK_START_SECONDS:-0} + $1))
         printf '%s\n' "$1" >> "${WORK_DIR}/startup.sleeps"
         if (( MOCK_START_SECONDS == ${MOCK_PROCESS_AFTER:-0} )); then
@@ -168,7 +167,7 @@ fail() {
 }
 
 # 自定义程序名及部署目录，并防止已存在但尚未监听的进程被重复启动。
-run_control start || fail "start failed"
+MOCK_HEALTH=retry run_control start || fail "start should wait for health after supervise detaches"
 run_control status || fail "status should check all health targets"
 [[ "$(cat "${WORK_DIR}/supervise.cwd")" == "${WORK_DIR}" ]] || fail "service should start in the output directory"
 [[ "$(cat "${WORK_DIR}/service.cwd")" == "${WORK_DIR}" ]] || fail "service should run in the output directory"
@@ -176,6 +175,7 @@ run_control status || fail "status should check all health targets"
 grep -Fx -- "${WORK_DIR}/bin/${MOCK_NAME}" "${WORK_DIR}/supervise.args" >/dev/null || fail "supervise should receive the executable path as one argument"
 # 已存在的进程复用启动检查。前两轮分别在第一个和第二个目标失败。
 : > "${WORK_DIR}/checks"
+rm -f "${WORK_DIR}/seen-http" "${WORK_DIR}/seen-ws_a"
 MOCK_HEALTH=retry run_control start || fail "start should wait for the existing process to become healthy"
 [[ "$(cat "${WORK_DIR}/checks")" == $'http\nhttp\nws_a\nhttp\nws_a\nws_b' ]] || fail "each health round must restart from the first target"
 [[ "$(wc -l < "${WORK_DIR}/supervise.calls")" -eq 1 ]] || fail "startup should not duplicate a warming process"
@@ -187,6 +187,9 @@ if MOCK_HEALTH=bad run_control status; then fail "status should report an unheal
 run_control stop || fail "stop failed"
 [[ ! -e "${WORK_DIR}/service.running" ]] || fail "stop should wait for process cleanup"
 [[ "$(cat "${WORK_DIR}/signals")" == $'KILL 900001\nTERM 900002' ]] || fail "graceful shutdown should send only the expected signals"
+
+if MOCK_LAUNCH_FAIL=1 run_control start; then fail "unsuccessful supervisor launch should fail"; fi
+grep -Fq 'Start failed: could not launch supervise' "${WORK_DIR}/result.log" || fail "startup should report the launch error"
 
 # 进程未在优雅退出期限内结束时，再发送一次 SIGKILL。
 rm -f "${WORK_DIR}/signals" "${WORK_DIR}/terminating"

@@ -121,7 +121,7 @@ function check_health_round() {
 # 启动
 function start() {
     local deadline=$((SECONDS + START_LIMIT))
-    local targets supervisor_pid pid attempt
+    local targets supervisor_pid pid attempt remaining
     if [[ ! -x "${START_CMD}" ]];then
         warning "Missing executable: ${START_CMD}"
         return 1
@@ -131,15 +131,20 @@ function start() {
     (( SECONDS < deadline )) || return 1
 
     pid=$(get_pid)
-    if [[ -z "${pid}" ]];then
-        # 直接传入各个参数，确保程序名和部署路径中可以有空格。
+    supervisor_pid=$(get_ppid)
+    if [[ -z "${pid}" && -z "${supervisor_pid}" ]];then
         info "Starting ${START_CMD}"
-        "${SUPERVISE}" -p "${STATUS_DIR}" -t 60 -a -e "${BASE_DIR}/log/stderr.log" -- nohup "${START_CMD}" &> /dev/null </dev/null &
-        supervisor_pid=$!
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || return 1
+        # supervise 启动进程会在派生守护进程后退出，守护 PID 由进程表获取。
+        if ! timeout -s KILL "${remaining}" "${SUPERVISE}" -p "${STATUS_DIR}" -t 60 -a \
+                -e "${BASE_DIR}/log/stderr.log" -- nohup "${START_CMD}" > /dev/null </dev/null;then
+            warning "Start failed: could not launch supervise"
+            return 1
+        fi
     else
-        # 复用已有进程，只等待其就绪，避免重复拉起尚在初始化的服务。
-        info "Process already exists: pid=${pid}"
-        supervisor_pid=$(get_ppid)
+        # 复用仍在拉起服务的守护进程。
+        info "Process already exists: pid=${pid:-${supervisor_pid}}"
     fi
 
     for ((attempt=1; attempt<=START_LIMIT && SECONDS<deadline; attempt++));do
@@ -149,7 +154,9 @@ function start() {
             info "Start succ: pid=${pid}"
             return 0
         fi
-        if [[ -n "${supervisor_pid}" ]] && ! kill -0 "${supervisor_pid}" 2>/dev/null;then
+        if [[ -z "${supervisor_pid}" ]];then
+            supervisor_pid=$(get_ppid)
+        elif ! kill -0 "${supervisor_pid}" 2>/dev/null;then
             warning "Start failed: supervise exited before startup completed"
             return 1
         fi
