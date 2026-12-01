@@ -92,6 +92,7 @@ openapi:
 # 显式指定标签，避免生产包从 GOFLAGS 继承 with_openapi。
 build-release build-test:
 	mkdir -p "$(out)/bin"
+	@$(target_go) version
 	$(target_go) build -tags="$(tags)" -o "$(out)/bin/$$BINARY_NAME" .
 
 # 随包的 supervise 是 Linux amd64 程序。其他平台只提供单独编译目标。
