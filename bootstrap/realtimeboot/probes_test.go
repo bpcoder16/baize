@@ -21,20 +21,12 @@ func TestProbesBeforeRealtimeRun(t *testing.T) {
 	}
 	t.Cleanup(server.Cancel)
 
-	for _, tc := range []struct {
-		enabled bool
-		want    int
-	}{
-		{false, http.StatusNotFound},
-		{true, http.StatusServiceUnavailable},
-	} {
-		s := &service{upgradePath: "/ws/app", drainProbes: tc.enabled, server: server}
-		for _, path := range []string{"/health", "/ready"} {
-			response := httptest.NewRecorder()
-			s.serveHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
-			if response.Code != tc.want {
-				t.Errorf("drainProbes=%t GET %s = %d, want %d", tc.enabled, path, response.Code, tc.want)
-			}
+	s := &service{upgradePath: "/ws/app", server: server}
+	for _, path := range []string{"/health", "/ready"} {
+		response := httptest.NewRecorder()
+		s.serveHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusServiceUnavailable {
+			t.Errorf("GET %s = %d, want %d", path, response.Code, http.StatusServiceUnavailable)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 # 与 app.yaml 放在同一目录，配置 Gin 的可信代理、请求日志 ID 和访问日志。
 
-# 开启后保留 GET /health（存活）和 /ready（可接流），使用 bin/control 的本机摘流标记。
-drainProbes: false
+# Gin 内置 GET /health（存活）和 /ready（可接流），使用 bin/control 的本机摘流标记。
 
 trustedProxies: []  # 可信代理 IP 或 CIDR，空列表表示直接使用对端 IP
 

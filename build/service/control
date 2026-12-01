@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 
-# 允许部署环境覆盖监控端口；未配置时保持现有默认端口。
-PORT_MAIN="${PORT_MAIN:-8888}"
-
 # 是否打印日志到标准输出
 VERBOSELY=1
 # -15 杀死进程时，等待的时间(秒), 如果想直接 -9 杀，将该值设为小于0
-SIGTERM_LIMIT=130
+SIGTERM_LIMIT=300
 # -9 杀死进程时，等待的时间(秒)
-SIGKILL_LIMIT=300
+SIGKILL_LIMIT=30
+# 启动最多等待的秒数和检查轮数，任一耗尽即失败。
+START_LIMIT=900
 
 # 获取当前脚本的路径，保存到FILE
 if [[ -L "$0" ]];then
@@ -22,14 +21,12 @@ BASE_DIR=$(cd "$(dirname "${FILE}")/.." && pwd) || exit 1
 cd "${BASE_DIR}" || exit 1
 
 # Makefile 写入程序名，构建和进程管理共用 BINARY_NAME。
-if [[ -z "${PROCESS_NAME:-}" ]];then
-    BINARY_NAME_FILE="${BASE_DIR}/bin/.binary-name"
-    if [[ ! -r "${BINARY_NAME_FILE}" ]];then
-        echo "Missing binary name file: ${BINARY_NAME_FILE}; run make package first" >&2
-        exit 1
-    fi
-    IFS= read -r PROCESS_NAME < "${BINARY_NAME_FILE}" || exit 1
+BINARY_NAME_FILE="${BASE_DIR}/bin/.binary-name"
+if [[ ! -r "${BINARY_NAME_FILE}" ]];then
+    echo "Missing binary name file: ${BINARY_NAME_FILE}; run make package first" >&2
+    exit 1
 fi
+IFS= read -r PROCESS_NAME < "${BINARY_NAME_FILE}" || exit 1
 if [[ -z "${PROCESS_NAME}" ]];then
     echo "Process name must not be empty" >&2
     exit 1
@@ -87,80 +84,81 @@ function get_pid() {
     '
 }
 
-function check_port_alive(){
-    local port=$1
-    ss -nlt 2>/dev/null | awk -v port="${port}" '
-        $4 ~ (":" port "$") { found=1 }
-        END { exit !found }
-    '
-    if [ $? -ne 0 ];then
-        echo "Port ${port} not open!"
+# 健康地址由实际程序按启用的服务生成，配置错误或空清单都应立即报告。
+function health_targets() {
+    local remaining=$(( $1 - SECONDS ))
+    local targets
+    (( remaining > 0 )) || return 1
+    targets=$(timeout -s KILL "${remaining}" "${START_CMD}" --health-targets) || return 1
+    if [[ -z "${targets}" ]];then
+        warning "No local health targets"
         return 1
-    else
-        echo "Port ${port} is open!"
-        return 0
     fi
+    printf '%s\n' "${targets}"
 }
 
-# 执行进程是否处于运行状态
-# 返回 0 进程表示运行中，返回 1 表示运行结束
-function is_running() {
-    local pid=$(get_pid)
-    if [[ -z "${pid}" ]];then
-        warning "does not find ${START_CMD}, process is not running..."
+function check_health_round() {
+    local targets=$1 deadline=$2
+    local service url code remaining request_timeout
+    while IFS=$'\t' read -r service url;do
+        remaining=$((deadline - SECONDS))
+        (( remaining > 0 )) || return 1
+        request_timeout=2
+        if (( remaining < request_timeout ));then
+            request_timeout=${remaining}
+        fi
+        if code=$(curl -q --noproxy '*' --globoff -sS -o /dev/null -w '%{http_code}' --max-time "${request_timeout}" \
+                -H 'PIXIU-Log-Id: deployment-probe' "${url}") && [[ ${code} == 200 ]];then
+            continue
+        fi
+        # 一轮内全部通过才算健康，遇到失败后由调用方决定是否从头重试。
+        warning "Health failed: ${service} ${url} (HTTP ${code:-000})"
         return 1
-    fi
-
-    check_port_alive "${PORT_MAIN}"
-    if [ $? -ne 0 ];then
-        return 1
-    else
-        return 0
-    fi
-
+    done <<< "${targets}"
+    (( SECONDS < deadline ))
 }
 
 # 启动
 function start() {
-    local existing_pid=$(get_pid)
-    if [[ -n "${existing_pid}" ]];then
-        # 已存在但尚未监听的进程也不能重复启动。
-        is_running
-        local ret=$?
-        warning "Process already exists: pid=${existing_pid}"
-        return ${ret}
-    fi
+    local deadline=$((SECONDS + START_LIMIT))
+    local targets supervisor_pid pid attempt
     if [[ ! -x "${START_CMD}" ]];then
         warning "Missing executable: ${START_CMD}"
         return 1
     fi
+    command -v curl >/dev/null || { warning "Missing curl"; return 1; }
+    targets=$(health_targets "${deadline}") || return 1
+    (( SECONDS < deadline )) || return 1
 
-    # 直接传入命令参数，避免 -f 再次拆分路径或将引号作为文件名的一部分。
-    local RUN_CMD=(
-        nohup
-        "${START_CMD}"
-    )
-    info "RUN_CMD: ${RUN_CMD[*]}"
-
-    "${SUPERVISE}" -p "${STATUS_DIR}" -t 60 -a -e "${BASE_DIR}/log/stderr.log" -- "${RUN_CMD[@]}" &> /dev/null </dev/null &
-
-    sleep 15
-
-    is_running
-    local ret=$?
-    if [[ $ret -eq 1 ]];then
-        warning "Start failed!"
-        return 1
-    fi
-
-    local pid=$(get_pid)
-    if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null;then
-        info "Start succ: pid=${pid}"
-        return 0
+    pid=$(get_pid)
+    if [[ -z "${pid}" ]];then
+        # 直接传入各个参数，确保程序名和部署路径中可以有空格。
+        info "Starting ${START_CMD}"
+        "${SUPERVISE}" -p "${STATUS_DIR}" -t 60 -a -e "${BASE_DIR}/log/stderr.log" -- nohup "${START_CMD}" &> /dev/null </dev/null &
+        supervisor_pid=$!
     else
-        warning "Start failed!"
-        return 1
+        # 复用已有进程，只等待其就绪，避免重复拉起尚在初始化的服务。
+        info "Process already exists: pid=${pid}"
+        supervisor_pid=$(get_ppid)
     fi
+
+    for ((attempt=1; attempt<=START_LIMIT && SECONDS<deadline; attempt++));do
+        pid=$(get_pid)
+        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null &&
+            check_health_round "${targets}" "${deadline}" && kill -0 "${pid}" 2>/dev/null;then
+            info "Start succ: pid=${pid}"
+            return 0
+        fi
+        if [[ -n "${supervisor_pid}" ]] && ! kill -0 "${supervisor_pid}" 2>/dev/null;then
+            warning "Start failed: supervise exited before startup completed"
+            return 1
+        fi
+        if (( attempt < START_LIMIT && SECONDS < deadline ));then
+            sleep 1
+        fi
+    done
+    warning "Start failed: reached startup limit (${START_LIMIT}s or ${START_LIMIT} rounds)"
+    return 1
 }
 
 # HTTP 端口关闭后仍可能在回收资源，停止等待必须以进程退出为准。
@@ -275,21 +273,20 @@ function undrain() {
     return 0
 }
 
-# 运行状态
-# 0 -> running, 1 -> starting, 2 -> stopped
+# status 只检查当前进程和一轮健康地址。
 function status() {
-    is_running
-    local ret_val=$?
-    if [[ ${ret_val} -eq 0 ]];then
-        local supervise_pid=$(get_ppid)
-        local target_pid=$(get_pid)
-        info "Supervise process id: ${supervise_pid}, target process id: ${target_pid}"
-        return 0
-    else
-        info "Process or supervise is not running!"
+    local pid targets deadline=$((SECONDS + START_LIMIT))
+    pid=$(get_pid)
+    if [[ -z "${pid}" ]] || ! kill -0 "${pid}" 2>/dev/null;then
+        info "Process is not running"
         return 2
     fi
-    return 2
+    targets=$(health_targets "${deadline}") || return 2
+    if ! check_health_round "${targets}" "${deadline}" || ! kill -0 "${pid}" 2>/dev/null;then
+        return 2
+    fi
+    info "Supervise process id: $(get_ppid), target process id: ${pid}"
+    return 0
 }
 
 # 帮助
@@ -329,6 +326,10 @@ function check_and_prepare_env() {
 
 ########################control###################################
 
+if (( $# != 1 ));then
+    help >&2
+    exit 2
+fi
 check_and_prepare_env || exit 1
 
 ACTION=$1

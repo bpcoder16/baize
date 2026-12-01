@@ -94,7 +94,7 @@ baize_dir=$(go list -f '{{.Dir}}' github.com/bpcoder16/baize)
 cp -n "$baize_dir/build/service/Makefile" ./Makefile
 ```
 
-在 Linux 或 macOS 的业务仓库根目录执行 GNU Make。构建使用 Go、GNU Make 和系统自带的 Shell、awk 等 Unix 工具。模板交叉编译服务，将 Baize 自带的 `control` 和 Linux amd64 版 `supervise` 安装到包内的 `bin/`，并将宿主的 `conf.example/` 整个目录原样复制到生产包和测试包。部署时在 `conf/app.yaml` 设置 `env.runMode`。宿主配置 HTTP 监听地址，控制脚本通过 `PORT_MAIN` 检查端口，默认 8888。
+在 Linux 或 macOS 的业务仓库根目录执行 GNU Make。构建使用 Go、GNU Make 和系统自带的 Shell、awk 等 Unix 工具。模板交叉编译服务，将 Baize 自带的 `control` 和 Linux amd64 版 `supervise` 安装到包内的 `bin/`，并将宿主的 `conf.example/` 整个目录原样复制到生产包和测试包。部署时在 `conf/app.yaml` 设置 `env.runMode`。控制脚本从 `bin/.binary-name` 读取程序名，使用程序列出的本机 `/health` 地址判断启动是否成功。
 
 | 命令 | 结果 |
 | --- | --- |
@@ -124,7 +124,9 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 同一工作区一次生成一套文档。`make openapi` 和 `make package-test` 共用暂存目录 `openapi/.baize-openapi.tmp`，并发的第二次生成会报错。若进程被强制终止，确认生成进程已经退出后可删除残留的暂存目录再重试。
 
-修改模板后，在 Baize 根目录执行 `bash build/service/openapi_test.sh`、`bash build/service/package_test.sh` 和 `bash build/service/control_test.sh`，分别验证生成、打包及启停行为。
+两个部署包都附带 `bin/deploy_local_node.sh`，供流水线逐台摘流、重启和恢复节点。在目标节点无参数执行该脚本。脚本摘流等待 30 秒，执行 `control restart`，成功后恢复接流并等待 10 秒。`control start` 和 `restart` 要求进程存活且同一轮所有 `/health` 返回 HTTP 200。[单节点滚动发布与调用示例](build/service/README.md)
+
+修改模板后，在 Baize 根目录执行 `bash build/service/openapi_test.sh`、`bash build/service/package_test.sh`、`bash build/service/control_test.sh` 和 `bash build/service/deploy_local_node_test.sh`，分别验证文档生成、打包、进程管理和滚动发布行为。
 
 ## 把组件接入自己的应用
 
@@ -150,7 +152,7 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 | 迁表与种子数据 | MySQL 和 PostgreSQL 均可在 `Prepare` 阶段执行迁移。每次部署由一个进程开启迁移。使用种子数据时，指定范围内的行数与预期不符会触发该范围的删除与重新导入。[MySQL 迁移](conf.example/mysql-migrate.default.yaml) · [PostgreSQL 迁移](conf.example/postgresql-migrate.default.yaml) |
 | Redis 与业务锁 | `redisboot.PrepareLock(name, redisName, cfg)` 借用已声明的 Redis 实例。用于锁的连接须配置 `maxRetries: -1`，业务通过 `lockx.Named(name)` 取得执行器。[Redis 配置](conf.example/redis.default.yaml) |
 | NATS 与 JetStream | 一个命名连接可用于 Core 和 JetStream 发布。需要消费时，每个实例声明一个消费服务，在订阅配置中按名称绑定 Handler。[连接配置](conf.example/nats.default.yaml) · [订阅配置](conf.example/nats-register.default.yaml) |
-| 滚动发布探针 | 在 `gin.yaml` 和对应的 `realtime.<实例>.yaml` 中启用 `drainProbes`。从部署根目录启动时，`bin/control drain` 写入 `status/<程序名>/drain`，`undrain` 清除标记。仅启用探针的端口提供 `GET /health` 和 `GET /ready`。Gin 的 `/health` 返回 200。Realtime 的 `/health` 在 WebSocket 服务运行时返回 200，尚未运行或已停收时返回 503。可接流时，两端的 `/ready` 分别返回 200、204。摘流或标记检查失败时，两端的 `/ready` 均返回 503。`requireLogID` 启用时 Gin 探针须携带 `PIXIU-Log-Id`。 |
+| 滚动发布探针 | Gin 和各 Realtime 实例内置 `GET /health` 和 `GET /ready`。升级时请从 `gin.yaml` 和 `realtime.<实例>.yaml` 删除旧键 `drainProbes`，保留该键会导致配置校验失败。从部署根目录启动时，`bin/control drain` 写入 `status/<程序名>/drain`，`undrain` 清除标记。Gin 的 `/health` 返回 200。Realtime 的 `/health` 在 WebSocket 服务运行时返回 200，尚未运行或已停收时返回 503。可接流时，两端的 `/ready` 分别返回 200、204。摘流或标记检查失败时，两端的 `/ready` 均返回 503。`requireLogID` 启用时 Gin 探针须携带 `PIXIU-Log-Id`。 |
 | HTTP、Cron 与 WebSocket | HTTP 监听和 Gin 中间件分别配置。服务间接口可在 `gin.yaml` 中设置 `requireLogID: true`，强制调用方传入 `PIXIU-Log-Id`。Cron 支持固定间隔、Cron 表达式和随机间隔，Realtime 使用独立监听地址。[HTTP](conf.example/http.yaml) · [Gin](conf.example/gin.yaml) · [Cron](conf.example/cron.yaml) · [Realtime](conf.example/realtime.app.yaml) |
 | Elasticsearch | 按集群主版本导入 `bootstrap/elasticsearchboot/v7`、`v8` 或 `v9`，启动时校验版本。[连接配置](conf.example/elasticsearch.default.yaml) |
 | 阿里云 | 按需声明对象存储、临时凭据或 Elasticsearch 管理端客户端。每个 OSS 实例绑定一个 Bucket。[OSS](conf.example/aliyunossx.default.yaml) · [STS](conf.example/aliyunstsx.oss.yaml) · [ES 管理端](conf.example/aliyunesx.search-control.yaml) |

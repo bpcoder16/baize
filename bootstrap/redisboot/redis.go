@@ -34,7 +34,7 @@ func open(_, name string, cfg *fileConfig) error {
 	return err
 }
 
-// 保留 Pixiu 和 Biucards 的单节点 YAML 配置键；实例名由宿主注入。
+// fileConfig 定义单节点 Redis 的 YAML 配置，实例名由宿主注入。
 type fileConfig struct {
 	Host          string        `mapstructure:"host"`
 	Port          int           `mapstructure:"port"`

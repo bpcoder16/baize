@@ -22,7 +22,6 @@ import (
 
 // 配置文件只接收可序列化的 Gin 选项，宿主路由在回调中注册。
 type ginConfig struct {
-	DrainProbes      bool            `mapstructure:"drainProbes"`
 	TrustedProxies   []string        `mapstructure:"trustedProxies"`
 	LoggerName       string          `mapstructure:"loggerName"`
 	RequireLogID     bool            `mapstructure:"requireLogID"`
@@ -40,25 +39,44 @@ func Gin(register func(*gin.Engine), modules ...ginx.OpenAPIModule) bootstrap.Se
 	modules = slices.Clone(modules)
 	return bootstrap.Service{
 		Name: constant.ServiceHTTP,
+		HealthAddr: func(dir string) (string, error) {
+			_, httpCfg, err := readConfig(dir)
+			if err != nil {
+				return "", err
+			}
+			return httpCfg.Addr, nil
+		},
 		Build: func(_ context.Context, dir string) (apprun.Service, error) {
 			return build(dir, register, modules)
 		},
 	}
 }
 
-func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule) (apprun.Service, error) {
+func readConfig(dir string) (*ginConfig, *httpserver.Config, error) {
 	ginPath := filepath.Join(dir, "gin.yaml")
 	cfg, err := configx.Parse[ginConfig](ginPath)
 	if err != nil {
-		return apprun.Service{}, err
+		return nil, nil, err
 	}
 	httpPath := filepath.Join(dir, "http.yaml")
 	httpCfg, err := configx.Parse[httpserver.Config](httpPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if httpCfg.Addr == "" {
+		httpCfg.Addr = ":8888" // 与 Pixiu httpserver 的默认监听地址一致。
+	}
+	return cfg, httpCfg, nil
+}
+
+func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule) (apprun.Service, error) {
+	cfg, httpCfg, err := readConfig(dir)
 	if err != nil {
 		return apprun.Service{}, err
 	}
 
 	mode := env.RunMode()
+	ginPath := filepath.Join(dir, "gin.yaml")
 	gin.SetMode(mode)
 	engineConfig := ginx.Config{
 		TrustedProxies:   cfg.TrustedProxies,
@@ -79,24 +97,22 @@ func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule)
 	if err != nil {
 		return apprun.Service{}, fmt.Errorf("httpboot: create Gin engine from %q: %w", ginPath, err)
 	}
-	if cfg.DrainProbes {
-		ginx.RegisterIgnoredRoute(&engine.RouterGroup, http.MethodGet, "/health", func(c *gin.Context) {
-			c.Status(http.StatusOK)
-		})
-		ginx.RegisterIgnoredRoute(&engine.RouterGroup, http.MethodGet, "/ready", func(c *gin.Context) {
-			if !drainprobe.Ready() {
-				c.Status(http.StatusServiceUnavailable)
-				return
-			}
-			c.Status(http.StatusOK)
-		})
-	}
+	ginx.RegisterIgnoredRoute(&engine.RouterGroup, http.MethodGet, "/health", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	ginx.RegisterIgnoredRoute(&engine.RouterGroup, http.MethodGet, "/ready", func(c *gin.Context) {
+		if !drainprobe.Ready() {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
+		c.Status(http.StatusOK)
+	})
 	if openAPIErr := registerOpenAPI(&engine.RouterGroup, modules); openAPIErr != nil {
 		return apprun.Service{}, fmt.Errorf("httpboot: register OpenAPI (generate and import the Swag documentation): %w", openAPIErr)
 	}
 	server, err := httpserver.New(*httpCfg, engine)
 	if err != nil {
-		return apprun.Service{}, fmt.Errorf("httpboot: create HTTP server from %q: %w", httpPath, err)
+		return apprun.Service{}, fmt.Errorf("httpboot: create HTTP server from %q: %w", filepath.Join(dir, "http.yaml"), err)
 	}
 	if register != nil {
 		register(engine)

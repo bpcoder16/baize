@@ -9,7 +9,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 )
 
-// 订阅配置沿用 Biucards 的 nats-register.<实例名>.yaml 格式。
+// registrationConfig 对应 nats-register.<实例名>.yaml 的订阅配置。
 type registrationConfig struct {
 	StreamDefaults struct {
 		Replicas *int `mapstructure:"replicas"`

@@ -23,6 +23,8 @@ type Service struct {
 	// AfterPrepare 在全部 Prepare 成功后、首个服务 Build 之前调用，可读取各步骤的装配结果。
 	AfterPrepare func(context.Context) (context.Context, error)
 	Build        func(ctx context.Context, configDir string) (apprun.Service, error)
+	// HealthAddr 供部署预检读取 /health 监听地址，不初始化资源。未提供 HTTP 探针服务的声明留空。
+	HealthAddr func(configDir string) (string, error)
 }
 
 // 在相同的取消和错误处理规则下调用前后钩子，仅成功时将新上下文传给下一步。

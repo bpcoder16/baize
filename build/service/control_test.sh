@@ -5,15 +5,25 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEST_DIR="$(mktemp -d)"
 trap 'rm -rf "${TEST_DIR}"' EXIT
 WORK_DIR="${TEST_DIR}/output with spaces"
-MOCK_NAME="custom-service"
+MOCK_NAME="custom service"
 mkdir -p "${WORK_DIR}/bin" "${TEST_DIR}/elsewhere"
 cp "${ROOT_DIR}/control" "${WORK_DIR}/bin/control"
 printf '%s\n' "${MOCK_NAME}" > "${WORK_DIR}/bin/.binary-name"
 cat > "${WORK_DIR}/bin/${MOCK_NAME}" <<'SERVICE'
 #!/usr/bin/env bash
+if [[ ${1:-} == --health-targets ]]; then
+    case ${MOCK_TARGETS:-all} in
+        error) exit 1 ;;
+        empty) exit 0 ;;
+    esac
+    printf 'http\thttp://127.0.0.1:1000/health\nrealtime:a\thttp://127.0.0.1:2000/health\nrealtime:b\thttp://[::1]:3000/health\n'
+    exit 0
+fi
 printf '%s\n' "${PWD}" > "${WORK_DIR}/service.cwd"
 printf '%s\n' "$0" > "${WORK_DIR}/service.command"
-touch "${WORK_DIR}/port.open" "${WORK_DIR}/service.running"
+if [[ -z "${MOCK_PROCESS_AFTER:-}" ]]; then
+    touch "${WORK_DIR}/service.running"
+fi
 SERVICE
 
 # 模拟 supervise、进程表和监听端口；测试不启动服务或向真实进程发信号。
@@ -57,12 +67,35 @@ ps() {
     return 0
 }
 
-ss() {
-    printf 'State Recv-Q Send-Q Local-Address:Port\n'
-    if [[ -f "${WORK_DIR}/port.open" ]]; then
-        printf 'LISTEN 0 128 0.0.0.0:%s\n' "${EXPECTED_PORT}"
+# 在未安装 GNU timeout 的开发环境也可验证发现命令接收的剩余预算。
+if ! command -v timeout >/dev/null; then
+    timeout() {
+        [[ $1 == -s && $2 == KILL && $3 -gt 0 ]] || return 2
+        shift 3
+        "$@"
+    }
+    export -f timeout
+fi
+
+curl() {
+    [[ "$*" == *"PIXIU-Log-Id: deployment-probe"* ]] || return 1
+    local url=${!#} target
+    case "$url" in
+        http://127.0.0.1:1000/health) target=http ;;
+        http://127.0.0.1:2000/health) target=ws_a ;;
+        'http://[::1]:3000/health') target=ws_b ;;
+        *) return 1 ;;
+    esac
+    echo "$target" >> "${WORK_DIR}/checks"
+    if [[ ${MOCK_HEALTH:-} == retry && $target != ws_b && ! -e "${WORK_DIR}/seen-$target" ]]; then
+        touch "${WORK_DIR}/seen-$target"
+        if [[ $target == http ]]; then return 7; fi
+        echo 503
+    elif [[ ${MOCK_HEALTH:-} == bad ]]; then
+        echo 302
+    else
+        echo 200
     fi
-    return 0
 }
 
 kill() {
@@ -72,7 +105,11 @@ kill() {
     case "${pid}" in
         900001) marker="${WORK_DIR}/supervise.running" ;;
         900002) marker="${WORK_DIR}/service.running" ;;
-        *) return 1 ;;
+        *)
+            [[ "${signal}" == "-0" ]] || return 1
+            builtin kill -0 "${pid}" 2>/dev/null || [[ -f "${WORK_DIR}/supervise.running" ]]
+            return $?
+            ;;
     esac
     if [[ "${signal}" == "-0" ]]; then
         [[ -f "${marker}" ]]
@@ -86,7 +123,6 @@ kill() {
         -15|-TERM)
             printf 'TERM %s\n' "${pid}" >> "${WORK_DIR}/signals"
             touch "${WORK_DIR}/terminating"
-            rm -f "${WORK_DIR}/port.open"
             ;;
         *) return 1 ;;
     esac
@@ -99,15 +135,23 @@ sleep() {
             rm -f "${WORK_DIR}/service.running" "${WORK_DIR}/terminating"
         fi
     else
-        # 模拟 supervise 写入启动标记后就会退出，直接等待该子进程。
-        wait "$!"
+        # 首次等待让模拟的 supervise 写完标记，后续轮询按模拟秒数推进。
+        if [[ -n "$!" && -z "${MOCK_SUPERVISOR_PID:-}" ]]; then
+            MOCK_SUPERVISOR_PID=$!
+            wait "${MOCK_SUPERVISOR_PID}"
+        fi
+        MOCK_START_SECONDS=$((${MOCK_START_SECONDS:-0} + $1))
+        printf '%s\n' "$1" >> "${WORK_DIR}/startup.sleeps"
+        if (( MOCK_START_SECONDS == ${MOCK_PROCESS_AFTER:-0} )); then
+            touch "${WORK_DIR}/service.running"
+        fi
+        SECONDS=$((SECONDS + ${MOCK_CLOCK_STEP:-0}))
     fi
 }
 
-export -f ps ss kill sleep
+export -f ps curl kill sleep
 export WORK_DIR MOCK_NAME
-unset PROCESS_NAME PORT_MAIN
-export EXPECTED_PORT=8888
+export PROCESS_NAME=unrelated PORT_MAIN=1
 cd "${TEST_DIR}/elsewhere"
 
 run_control() {
@@ -125,40 +169,53 @@ fail() {
 
 # 自定义程序名及部署目录，并防止已存在但尚未监听的进程被重复启动。
 run_control start || fail "start failed"
-run_control status || fail "status should detect the default port"
+run_control status || fail "status should check all health targets"
 [[ "$(cat "${WORK_DIR}/supervise.cwd")" == "${WORK_DIR}" ]] || fail "service should start in the output directory"
 [[ "$(cat "${WORK_DIR}/service.cwd")" == "${WORK_DIR}" ]] || fail "service should run in the output directory"
 [[ "$(cat "${WORK_DIR}/service.command")" == "${WORK_DIR}/bin/${MOCK_NAME}" ]] || fail "start should execute the packaged binary by its absolute path"
 grep -Fx -- "${WORK_DIR}/bin/${MOCK_NAME}" "${WORK_DIR}/supervise.args" >/dev/null || fail "supervise should receive the executable path as one argument"
-rm -f "${WORK_DIR}/port.open"
-if run_control start; then
-    fail "an existing process without a listening port should not be started again"
-fi
+# 已存在的进程复用启动检查。前两轮分别在第一个和第二个目标失败。
+: > "${WORK_DIR}/checks"
+MOCK_HEALTH=retry run_control start || fail "start should wait for the existing process to become healthy"
+[[ "$(cat "${WORK_DIR}/checks")" == $'http\nhttp\nws_a\nhttp\nws_a\nws_b' ]] || fail "each health round must restart from the first target"
 [[ "$(wc -l < "${WORK_DIR}/supervise.calls")" -eq 1 ]] || fail "startup should not duplicate a warming process"
-touch "${WORK_DIR}/port.open"
+: > "${WORK_DIR}/checks"
+if MOCK_HEALTH=bad run_control status; then fail "status should report an unhealthy service"; fi
+[[ "$(cat "${WORK_DIR}/checks")" == http ]] || fail "status should check one round"
 
 # HTTP 端口关闭后仍等待进程清理，先停止守护进程，再只发送一次 SIGTERM。
 run_control stop || fail "stop failed"
-[[ ! -e "${WORK_DIR}/service.running" ]] || fail "stop should wait for process cleanup after the port closes"
+[[ ! -e "${WORK_DIR}/service.running" ]] || fail "stop should wait for process cleanup"
 [[ "$(cat "${WORK_DIR}/signals")" == $'KILL 900001\nTERM 900002' ]] || fail "graceful shutdown should send only the expected signals"
 
 # 进程未在优雅退出期限内结束时，再发送一次 SIGKILL。
 rm -f "${WORK_DIR}/signals" "${WORK_DIR}/terminating"
-touch "${WORK_DIR}/service.running" "${WORK_DIR}/port.open"
+touch "${WORK_DIR}/service.running"
 MOCK_HANG=1 run_control stop || fail "stop should force exit when the graceful timeout expires"
 [[ ! -e "${WORK_DIR}/service.running" ]] || fail "forced shutdown should stop the service"
 [[ "$(cat "${WORK_DIR}/signals")" == $'TERM 900002\nKILL 900002' ]] || fail "timeout should send SIGTERM followed by SIGKILL once"
 
-# 环境覆盖的含空格程序名也通过原有 start/restart 入口启动。
-cp "${WORK_DIR}/bin/${MOCK_NAME}" "${WORK_DIR}/bin/override service"
-MOCK_NAME="override service"
 rm -f "${WORK_DIR}/terminating" "${WORK_DIR}/signals"
-PROCESS_NAME="${MOCK_NAME}" run_control start || fail "start should honor PROCESS_NAME with spaces"
-[[ "$(cat "${WORK_DIR}/service.command")" == "${WORK_DIR}/bin/${MOCK_NAME}" ]] || fail "start should execute the overridden binary"
-EXPECTED_PORT=8889 PORT_MAIN=8889 PROCESS_NAME="${MOCK_NAME}" run_control status || fail "status should honor PORT_MAIN"
-PROCESS_NAME="${MOCK_NAME}" run_control restart || fail "restart should honor PROCESS_NAME with spaces"
-[[ "$(wc -l < "${WORK_DIR}/supervise.calls")" -eq 3 ]] || fail "restart should start the service again"
-[[ "$(cat "${WORK_DIR}/service.command")" == "${WORK_DIR}/bin/${MOCK_NAME}" ]] || fail "restart should execute the overridden binary"
-PROCESS_NAME="${MOCK_NAME}" run_control stop || fail "stop should stop the overridden binary"
+MOCK_PROCESS_AFTER=20 run_control restart || fail "restart should wait for a late process and check its health"
+[[ "$(cat "${WORK_DIR}/service.command")" == "${WORK_DIR}/bin/${MOCK_NAME}" ]] || fail "restart should use the packaged name"
 
+# 已在运行的进程持续返回非 200。模拟 sleep 不消耗实际秒数，先触发轮数上限。
+: > "${WORK_DIR}/checks"
+: > "${WORK_DIR}/startup.sleeps"
+if MOCK_HEALTH=bad run_control start; then fail "unhealthy process should time out"; fi
+[[ "$(wc -l < "${WORK_DIR}/checks")" -eq 900 ]] || fail "expected exactly 900 rounds"
+awk '$0 != 1 { exit 1 } END { if (NR != 899) exit 1 }' "${WORK_DIR}/startup.sleeps" || fail "only sleep between rounds"
+
+# 首轮失败后推进 Bash 时钟，后续轮次须受同一截止时间约束。
+: > "${WORK_DIR}/checks"
+if MOCK_HEALTH=bad MOCK_CLOCK_STEP=900 run_control start; then fail "elapsed deadline should stop checks"; fi
+[[ "$(cat "${WORK_DIR}/checks")" == http ]] || fail "no checks should run after the deadline"
+
+for targets in error empty; do
+    : > "${WORK_DIR}/checks"
+    if MOCK_TARGETS=$targets run_control start; then fail "unavailable targets should fail startup"; fi
+    [[ ! -s "${WORK_DIR}/checks" ]] || fail "no request should be sent without targets"
+done
+if run_control restart --process-only; then fail "obsolete arguments should fail before stopping"; fi
+run_control status || fail "invalid restart arguments must leave the service running"
 echo 'control_test: ok'

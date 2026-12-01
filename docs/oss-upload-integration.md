@@ -147,7 +147,7 @@ Prepare 成功后，导入 `github.com/bpcoder16/baize/service/oss`，通过 `os
 2. 调用 `CreateToken`，传入 `config-file` 场景和一个扩展名为 `.json`、大小为 2 字节的文件。成功时取得临时凭据、过期时间、Bucket 和每个文件对应的 `ID`、`ObjectKey`。
 3. 客户端使用临时凭据、Endpoint、Bucket 和 Key 执行一次 OSS PUT，正文可用 `{}`。然后以申请返回的记录 ID 调用 `Confirm`。在库中核对 `status=2`、`actual_file_size=2` 和 `confirmed_at`。重复确认会返回 `oss.ErrState`，批量确认有一条失败时整批保留原状态。
 4. 用 `config-file` 场景和 `*multipart.FileHeader` 调用 `DirectUpload`。结果含 `ID` 和 `ObjectKey`，记录直接进入成功状态。
-5. 为记录填写 `watermark_object_key` 后，以同一 ID 调用 `DisplayURLMap` 和 `OriginURLMap`，核对展示地址指向水印对象、原始地址指向原对象。biucards 只复用底层 `service/oss`，其上传接口和 `common_oss_upload_records` 仍由项目自身管理。
+5. 为记录填写 `watermark_object_key` 后，以同一 ID 调用 `DisplayURLMap` 和 `OriginURLMap`，核对展示地址指向水印对象、原始地址指向原对象。
 
 `maxSize` 用于校验申请大小与服务端直传文件；STS PUT 本身不约束对象实际大小，确认会单独登记 OSS 返回的实际字节数。若签发后落库失败，服务返回错误。若服务端直传成功后落库失败，OSS 上可能已有对象。
 

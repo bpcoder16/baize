@@ -26,9 +26,8 @@ const (
 )
 
 type fileConfig struct {
-	DrainProbes bool              `mapstructure:"drainProbes"`
-	HTTP        httpserver.Config `mapstructure:",squash"`
-	Path        string            `mapstructure:"path"`
+	HTTP httpserver.Config `mapstructure:",squash"`
+	Path string            `mapstructure:"path"`
 }
 
 // Service 声明 realtime:<name>。启用时 Build 读取 realtime.<name>.yaml，再调用工厂。
@@ -36,30 +35,30 @@ type fileConfig struct {
 // Run 开启独立监听，Stop、Wait 和 Cancel 统一管理 HTTP 请求和已升级的连接。
 func Service(name string, newServer func() (*realtime.Server, error)) bootstrap.Service {
 	serviceName := constant.ServiceRealtime + ":" + name
+	filename := "realtime." + name + ".yaml"
 	return bootstrap.Service{
 		Name: serviceName,
+		HealthAddr: func(dir string) (string, error) {
+			configPath := filepath.Join(dir, filename)
+			cfg, err := readConfig(configPath)
+			if err != nil {
+				return "", err
+			}
+			return cfg.HTTP.Addr, nil
+		},
 		Build: func(_ context.Context, dir string) (apprun.Service, error) {
 			if !bootstrap.ValidNamePart(name) || newServer == nil {
 				return apprun.Service{}, fmt.Errorf("realtimeboot: %q requires a valid instance name and server factory", serviceName)
 			}
-			filename := filepath.Join(dir, "realtime."+name+".yaml")
-			cfg, err := configx.Parse[fileConfig](filename)
+			configPath := filepath.Join(dir, filename)
+			cfg, err := readConfig(configPath)
 			if err != nil {
 				return apprun.Service{}, err
 			}
-			if cfg.HTTP.Addr == "" || strings.TrimSpace(cfg.HTTP.Addr) != cfg.HTTP.Addr {
-				return apprun.Service{}, fmt.Errorf("realtimeboot: %s requires addr without surrounding whitespace", filename)
-			}
-			// 探针开关只控制是否提供探针，两个路径始终保留。
-			if !strings.HasPrefix(cfg.Path, "/") || path.Clean(cfg.Path) != cfg.Path ||
-				strings.ContainsAny(cfg.Path, "{}?#% \t\r\n") ||
-				cfg.Path == healthPath || cfg.Path == readyPath {
-				return apprun.Service{}, fmt.Errorf("realtimeboot: %s requires a literal absolute path other than %s or %s", filename, healthPath, readyPath)
-			}
-			s := &service{upgradePath: cfg.Path, drainProbes: cfg.DrainProbes}
+			s := &service{upgradePath: cfg.Path}
 			s.http, err = httpserver.New(cfg.HTTP, http.HandlerFunc(s.serveHTTP))
 			if err != nil {
-				return apprun.Service{}, fmt.Errorf("realtimeboot: create listener from %q: %w", filename, err)
+				return apprun.Service{}, fmt.Errorf("realtimeboot: create listener from %q: %w", configPath, err)
 			}
 			s.server, err = newServer()
 			if err == nil {
@@ -80,8 +79,24 @@ func Service(name string, newServer func() (*realtime.Server, error)) bootstrap.
 	}
 }
 
+func readConfig(filename string) (*fileConfig, error) {
+	cfg, err := configx.Parse[fileConfig](filename)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.HTTP.Addr == "" || strings.TrimSpace(cfg.HTTP.Addr) != cfg.HTTP.Addr {
+		return nil, fmt.Errorf("realtimeboot: %s requires addr without surrounding whitespace", filename)
+	}
+	// 升级路径不能占用内置的健康和就绪探针。
+	if !strings.HasPrefix(cfg.Path, "/") || path.Clean(cfg.Path) != cfg.Path ||
+		strings.ContainsAny(cfg.Path, "{}?#% \t\r\n") ||
+		cfg.Path == healthPath || cfg.Path == readyPath {
+		return nil, fmt.Errorf("realtimeboot: %s requires a literal absolute path other than %s or %s", filename, healthPath, readyPath)
+	}
+	return cfg, nil
+}
+
 type service struct {
-	drainProbes bool
 	upgradePath string
 	http        *httpserver.Server
 	server      *realtime.Server
@@ -89,7 +104,7 @@ type service struct {
 }
 
 func (s *service) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	isProbe := s.drainProbes && (r.URL.Path == healthPath || r.URL.Path == readyPath)
+	isProbe := r.URL.Path == healthPath || r.URL.Path == readyPath
 	if !isProbe && r.URL.Path != s.upgradePath {
 		http.NotFound(w, r)
 		return

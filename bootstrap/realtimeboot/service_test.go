@@ -58,10 +58,6 @@ func TestBuildValidation(t *testing.T) {
 		"path: /ws/app",
 		"addr: ':0'\npath: /health",
 		"addr: ':0'\npath: /ready",
-		"addr: ':0'\npath: /health\ndrainProbes: false",
-		"addr: ':0'\npath: /ready\ndrainProbes: false",
-		"addr: ':0'\npath: /health\ndrainProbes: true",
-		"addr: ':0'\npath: /ready\ndrainProbes: true",
 		"addr: ':0'\npath: ws",
 		"addr: ':0'\npath: /x/../a",
 		"addr: ':0'\npath: /ws\nunknown: true",
@@ -141,7 +137,7 @@ func TestDrainInFlightHandler(t *testing.T) {
 		t.Fatal(closeErr)
 	}
 	t.Chdir(dir)
-	writeConfig(t, dir, "realtime."+name+".yaml", "addr: '"+addr+"'\npath: /ws/app\ndrainProbes: true")
+	writeConfig(t, dir, "realtime."+name+".yaml", "addr: '"+addr+"'\npath: /ws/app")
 	s, err := realtimeboot.Service(name, func() (*realtime.Server, error) {
 		return realtime.NewServer(realtime.Config{
 			Authenticate: func(context.Context, *http.Request) (realtime.ClientInfo, error) { return realtime.ClientInfo{}, nil },

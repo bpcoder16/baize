@@ -150,14 +150,9 @@ cors:
 			t.Fatalf("GET %s = %d, want %d", path, w.Code, want)
 		}
 	}
-	check("/ready", http.StatusNotFound)
 	t.Chdir(dir)
 	markerDir := filepath.Join("status", filepath.Base(os.Args[0]))
 	if err := os.MkdirAll(markerDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	write("gin.yaml", "drainProbes: true\n")
-	if _, err := decl.Build(t.Context(), dir); err != nil {
 		t.Fatal(err)
 	}
 	check("/ready", http.StatusOK)

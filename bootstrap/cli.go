@@ -16,6 +16,7 @@ func RunCLI(plan Plan) int {
 	flags := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
 	const defaultPath = "./conf/app.yaml"
 	var path string
+	listHealth := flags.Bool("health-targets", false, "列出已启用服务的本机 /health 地址后退出")
 	flags.StringVar(&path, "conf", defaultPath, "应用配置文件路径")
 	flags.StringVar(&path, "c", defaultPath, "--conf 的简写")
 	if err := flags.Parse(os.Args[1:]); err != nil {
@@ -28,6 +29,13 @@ func RunCLI(plan Plan) int {
 		_, _ = fmt.Fprintf(os.Stderr, "unexpected argument %q\n", flags.Arg(0))
 		flags.Usage()
 		return 2
+	}
+	if *listHealth {
+		if err := printHealthTargets(os.Stdout, path, plan); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

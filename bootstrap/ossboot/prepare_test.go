@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -203,8 +204,40 @@ func TestPrepareUpload(t *testing.T) {
 					return fmt.Errorf("unexpected confirmed row: %+v", row)
 				}
 				db := database.MasterDB(ctx)
-				if db.Migrator().HasColumn("baize_oss_upload_records", "portal") || db.Migrator().HasColumn("baize_oss_upload_records", "operator_user_id") || db.Migrator().HasTable("common_oss_upload_records") {
-					return fmt.Errorf("unexpected legacy schema")
+				migrator := db.Migrator()
+				tables, err := migrator.GetTables()
+				if err != nil {
+					return err
+				}
+				const uploadTable = "baize_oss_upload_records"
+				if len(tables) != 1 || tables[0] != uploadTable {
+					return fmt.Errorf("unexpected tables after OSS migration: %v", tables)
+				}
+				columns, err := migrator.ColumnTypes(uploadTable)
+				if err != nil {
+					return err
+				}
+				gotColumns := make([]string, 0, len(columns))
+				for _, column := range columns {
+					gotColumns = append(gotColumns, column.Name())
+				}
+				slices.Sort(gotColumns)
+				wantColumns := []string{
+					"actual_file_size",
+					"bucket_type",
+					"confirmed_at",
+					"created_at",
+					"file_ext",
+					"file_size",
+					"id",
+					"object_key",
+					"scene",
+					"status",
+					"updated_at",
+					"watermark_object_key",
+				}
+				if !slices.Equal(gotColumns, wantColumns) {
+					return fmt.Errorf("unexpected OSS upload columns: got %v, want %v", gotColumns, wantColumns)
 				}
 				origins, err := uploads.OriginURLMap(ctx, []uint64{item.ID})
 				if err != nil {

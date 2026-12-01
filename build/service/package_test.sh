@@ -61,6 +61,8 @@ for out in release test; do
     diff -r conf.example "$out/conf.example"
     [[ -x "$out/bin/control" && -x "$out/bin/supervise" && -d "$out/status/example" ]]
     cmp "$template/supervise" "$out/bin/supervise"
+    [[ -x "$out/bin/deploy_local_node.sh" ]]
+    cmp "$template/deploy_local_node.sh" "$out/bin/deploy_local_node.sh"
     grep -Fxq example "$out/bin/.binary-name"
 done
 
@@ -102,6 +104,7 @@ fi
 [[ ! -e real/shared ]]
 if run_make package OUTDIR="$work/real/new" TEST_OUTDIR="$work/missing/../alias/new/nested"; then exit 1; fi
 if run_make package BINARY_NAME=control; then exit 1; fi
+if run_make package BINARY_NAME=deploy_local_node.sh; then exit 1; fi
 # 让未修复的旧实现也只会写入临时目录；危险值只通过校验测试检查。
 if run_make package OUTDIR="$work/release" TEST_OUTDIR=''; then exit 1; fi
 if run_make package OUTDIR="$work/release" TEST_OUTDIR=/; then exit 1; fi
