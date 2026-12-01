@@ -82,7 +82,13 @@ fi
 
 curl() {
     [[ "$*" == *"PIXIU-Log-Id: deployment-probe"* ]] || return 1
-    local url=${!#} target
+    local url=${!#} target code=200 arg format
+    for arg; do
+        if [[ $arg == *'%{http_code}' ]]; then
+            format=$arg
+            break
+        fi
+    done
     case "$url" in
         http://127.0.0.1:1000/health) target=http ;;
         http://127.0.0.1:2000/health) target=ws_a ;;
@@ -92,13 +98,17 @@ curl() {
     echo "$target" >> "${WORK_DIR}/checks"
     if [[ ${MOCK_HEALTH:-} == retry && $target != ws_b && ! -e "${WORK_DIR}/seen-$target" ]]; then
         touch "${WORK_DIR}/seen-$target"
-        if [[ $target == http ]]; then return 7; fi
-        echo 503
+        if [[ $target == http ]]; then code=000; else code=503; fi
     elif [[ ${MOCK_HEALTH:-} == bad ]]; then
-        echo 302
-    else
-        echo 200
+        code=302
+    elif [[ ${MOCK_HEALTH:-} == transport ]]; then
+        code=000
     fi
+    if [[ $code == 000 ]]; then
+        printf 'curl: (7) Failed to connect\n' >&2
+    fi
+    printf '%s' "${format//'%{http_code}'/$code}"
+    [[ $code != 000 ]] || return 7
 }
 
 kill() {
@@ -168,6 +178,9 @@ fail() {
 
 # 自定义程序名及部署目录，并防止已存在但尚未监听的进程被重复启动。
 MOCK_HEALTH=retry run_control start || fail "start should wait for health after supervise detaches"
+if grep -Eq 'Health failed:|^curl:' "${WORK_DIR}/result.log" "${WORK_DIR}/log/control.log"; then
+    fail "recovered startup probes should be silent"
+fi
 run_control status || fail "status should check all health targets"
 [[ "$(cat "${WORK_DIR}/supervise.cwd")" == "${WORK_DIR}" ]] || fail "service should start in the output directory"
 [[ "$(cat "${WORK_DIR}/service.cwd")" == "${WORK_DIR}" ]] || fail "service should run in the output directory"
@@ -180,8 +193,11 @@ MOCK_HEALTH=retry run_control start || fail "start should wait for the existing 
 [[ "$(cat "${WORK_DIR}/checks")" == $'http\nhttp\nws_a\nhttp\nws_a\nws_b' ]] || fail "each health round must restart from the first target"
 [[ "$(wc -l < "${WORK_DIR}/supervise.calls")" -eq 1 ]] || fail "startup should not duplicate a warming process"
 : > "${WORK_DIR}/checks"
-if MOCK_HEALTH=bad run_control status; then fail "status should report an unhealthy service"; fi
+if MOCK_HEALTH=transport run_control status; then fail "status should report an unhealthy service"; fi
 [[ "$(cat "${WORK_DIR}/checks")" == http ]] || fail "status should check one round"
+grep -Fq 'WARNING: Health failed: http http://127.0.0.1:1000/health (curl: (7) Failed to connect)' "${WORK_DIR}/result.log" ||
+    fail "status should include the transport error in its warning"
+if grep -q '^curl:' "${WORK_DIR}/result.log"; then fail "status should not duplicate the transport error"; fi
 
 # HTTP 端口关闭后仍等待进程清理，先停止守护进程，再只发送一次 SIGTERM。
 run_control stop || fail "stop failed"
@@ -199,7 +215,11 @@ MOCK_HANG=1 run_control stop || fail "stop should force exit when the graceful t
 [[ "$(cat "${WORK_DIR}/signals")" == $'TERM 900002\nKILL 900002' ]] || fail "timeout should send SIGTERM followed by SIGKILL once"
 
 rm -f "${WORK_DIR}/terminating" "${WORK_DIR}/signals"
-MOCK_PROCESS_AFTER=20 run_control restart || fail "restart should wait for a late process and check its health"
+rm -f "${WORK_DIR}/seen-http" "${WORK_DIR}/seen-ws_a"
+MOCK_PROCESS_AFTER=20 MOCK_HEALTH=retry run_control restart || fail "restart should wait for a late process and check its health"
+if grep -Eq 'Health failed:|^curl:' "${WORK_DIR}/result.log" "${WORK_DIR}/log/control.log"; then
+    fail "recovered restart probes should be silent"
+fi
 [[ "$(cat "${WORK_DIR}/service.command")" == "${WORK_DIR}/bin/${MOCK_NAME}" ]] || fail "restart should use the packaged name"
 
 # 已在运行的进程持续返回非 200。模拟 sleep 不消耗实际秒数，先触发轮数上限。
@@ -208,6 +228,9 @@ MOCK_PROCESS_AFTER=20 run_control restart || fail "restart should wait for a lat
 if MOCK_HEALTH=bad run_control start; then fail "unhealthy process should time out"; fi
 [[ "$(wc -l < "${WORK_DIR}/checks")" -eq 900 ]] || fail "expected exactly 900 rounds"
 awk '$0 != 1 { exit 1 } END { if (NR != 899) exit 1 }' "${WORK_DIR}/startup.sleeps" || fail "only sleep between rounds"
+grep -Fq 'Start failed: reached startup limit (900s or 900 rounds). Health failed: http http://127.0.0.1:1000/health (HTTP 302)' "${WORK_DIR}/result.log" ||
+    fail "startup timeout should report the last health error"
+[[ "$(grep -cF 'Health failed:' "${WORK_DIR}/result.log")" -eq 1 ]] || fail "startup timeout should log the probe error once"
 
 # 首轮失败后推进 Bash 时钟，后续轮次须受同一截止时间约束。
 : > "${WORK_DIR}/checks"

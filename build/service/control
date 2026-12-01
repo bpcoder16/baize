@@ -99,7 +99,7 @@ function health_targets() {
 
 function check_health_round() {
     local targets=$1 deadline=$2
-    local service url code remaining request_timeout
+    local service url response detail curl_status remaining request_timeout
     while IFS=$'\t' read -r service url;do
         remaining=$((deadline - SECONDS))
         (( remaining > 0 )) || return 1
@@ -107,12 +107,23 @@ function check_health_round() {
         if (( remaining < request_timeout ));then
             request_timeout=${remaining}
         fi
-        if code=$(curl -q --noproxy '*' --globoff -sS -o /dev/null -w '%{http_code}' --max-time "${request_timeout}" \
-                -H 'PIXIU-Log-Id: deployment-probe' "${url}") && [[ ${code} == 200 ]];then
-            continue
+        # 用换行分隔 curl 的错误正文和末尾的 HTTP 状态码。
+        if response=$(curl -q --noproxy '*' --globoff -sS -o /dev/null -w $'\n%{http_code}' --max-time "${request_timeout}" \
+                -H 'PIXIU-Log-Id: deployment-probe' "${url}" 2>&1);then
+            response=${response##*$'\n'}
+            if [[ ${response} == 200 ]];then
+                continue
+            fi
+            detail="HTTP ${response}"
+        else
+            curl_status=$?
+            detail=${response%$'\n'*}
+            detail=${detail%$'\n'}
+            detail=${detail//$'\n'/ }
+            detail=${detail:-curl exit ${curl_status}}
         fi
-        # 一轮内全部通过才算健康，遇到失败后由调用方决定是否从头重试。
-        warning "Health failed: ${service} ${url} (HTTP ${code:-000})"
+        # 调用方决定是否记录本轮首个失败。
+        printf 'Health failed: %s %s (%s)\n' "${service}" "${url}" "${detail}"
         return 1
     done <<< "${targets}"
     (( SECONDS < deadline ))
@@ -121,7 +132,7 @@ function check_health_round() {
 # 启动
 function start() {
     local deadline=$((SECONDS + START_LIMIT))
-    local targets supervisor_pid pid attempt remaining
+    local targets supervisor_pid pid attempt remaining health_error last_health_error=''
     if [[ ! -x "${START_CMD}" ]];then
         warning "Missing executable: ${START_CMD}"
         return 1
@@ -149,22 +160,24 @@ function start() {
 
     for ((attempt=1; attempt<=START_LIMIT && SECONDS<deadline; attempt++));do
         pid=$(get_pid)
-        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null &&
-            check_health_round "${targets}" "${deadline}" && kill -0 "${pid}" 2>/dev/null;then
-            info "Start succ: pid=${pid}"
-            return 0
+        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null;then
+            if health_error=$(check_health_round "${targets}" "${deadline}") && kill -0 "${pid}" 2>/dev/null;then
+                info "Start succ: pid=${pid}"
+                return 0
+            fi
+            last_health_error=${health_error:-${last_health_error}}
         fi
         if [[ -z "${supervisor_pid}" ]];then
             supervisor_pid=$(get_ppid)
         elif ! kill -0 "${supervisor_pid}" 2>/dev/null;then
-            warning "Start failed: supervise exited before startup completed"
+            warning "Start failed: supervise exited before startup completed${last_health_error:+. ${last_health_error}}"
             return 1
         fi
         if (( attempt < START_LIMIT && SECONDS < deadline ));then
             sleep 1
         fi
     done
-    warning "Start failed: reached startup limit (${START_LIMIT}s or ${START_LIMIT} rounds)"
+    warning "Start failed: reached startup limit (${START_LIMIT}s or ${START_LIMIT} rounds)${last_health_error:+. ${last_health_error}}"
     return 1
 }
 
@@ -282,14 +295,17 @@ function undrain() {
 
 # status 只检查当前进程和一轮健康地址。
 function status() {
-    local pid targets deadline=$((SECONDS + START_LIMIT))
+    local pid targets health_error deadline=$((SECONDS + START_LIMIT))
     pid=$(get_pid)
     if [[ -z "${pid}" ]] || ! kill -0 "${pid}" 2>/dev/null;then
         info "Process is not running"
         return 2
     fi
     targets=$(health_targets "${deadline}") || return 2
-    if ! check_health_round "${targets}" "${deadline}" || ! kill -0 "${pid}" 2>/dev/null;then
+    if ! health_error=$(check_health_round "${targets}" "${deadline}") || ! kill -0 "${pid}" 2>/dev/null;then
+        if [[ -n "${health_error}" ]];then
+            warning "${health_error}"
+        fi
         return 2
     fi
     info "Supervise process id: $(get_ppid), target process id: ${pid}"
