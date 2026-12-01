@@ -126,7 +126,9 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 两个部署包都附带 `bin/deploy_local_node.sh`，供流水线逐台摘流、重启和恢复节点。在目标节点无参数执行该脚本。脚本摘流等待 30 秒，执行 `control restart`，成功后恢复接流并等待 10 秒。`control start` 和 `restart` 要求进程存活且同一轮所有 `/health` 返回 HTTP 200。[单节点滚动发布与调用示例](build/service/README.md)
 
-修改模板后，在 Baize 根目录执行 `bash build/service/openapi_test.sh`、`bash build/service/package_test.sh`、`bash build/service/control_test.sh` 和 `bash build/service/deploy_local_node_test.sh`，分别验证文档生成、打包、进程管理和滚动发布行为。
+生产包和测试包都附带 `bin/sync_files.sh`。预发流水线先解包，再从部署根目录运行 `./bin/sync_files.sh local`。预发服务重启成功后，运行 `./bin/sync_files.sh remote` 推送正式节点配置。[配置同步示例](build/service/README.md#预发机同步配置)
+
+修改模板后，在 Baize 根目录执行 `bash build/service/openapi_test.sh`、`bash build/service/package_test.sh`、`bash build/service/control_test.sh`、`bash build/service/deploy_local_node_test.sh` 和 `bash build/service/sync_files_test.sh`，分别验证文档生成、打包、进程管理、滚动发布和配置同步行为。
 
 ## 把组件接入自己的应用
 

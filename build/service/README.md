@@ -29,3 +29,32 @@ Gin 和每个启用的 Realtime 实例都内置 `/health` 和 `/ready`。**升�
 3. 执行 `control undrain`，等待 10 秒，让 OpenResty 通过 `/ready` 恢复接流。此时脚本返回成功，流水线可以继续下一台。等待期间若收到可捕获的中断信号，脚本会尝试重新写入摘流标记。
 
 发布脚本默认从自身所在的 `bin/` 定位部署根目录。需要指定其他部署目录时，可设置 `SERVICE_DIR`。
+
+## 预发机同步配置
+
+生产包和测试包都提供可执行的 `bin/sync_files.sh`。预发流水线先解压新包，从部署根目录执行 `./bin/sync_files.sh local` 更新本机配置。预发服务重启成功后，再用同一份脚本向正式节点推送配置。
+
+下面的示例假设部署根目录为 `/srv/example`，其中的 `output.tgz` 解压后会生成 `bin/`。请按部署环境替换目录、文件属主和 SSH 主机列表。
+
+```bash
+set -e
+cd /srv/example
+tar -xzf output.tgz
+
+./bin/sync_files.sh local \
+    --source /srv/example-config/config \
+    --target /srv/example/conf \
+    --backup /srv/example-config/backup
+
+# 按部署环境设置文件属主后重启服务。
+./bin/control restart
+
+./bin/sync_files.sh remote \
+    --source /srv/example-config/config \
+    --target /srv/example/conf \
+    --hosts deploy@app-01,deploy@app-02
+```
+
+传入 `--backup` 时，脚本在本机复制前归档**源目录**，生成 `config.YYYYMMDDHHMMSS.tar.gz`，备份目录最多保留 10 份匹配 `config.*.tar.gz` 的归档。建议每个服务使用独立的备份目录。
+
+两种模式都会覆盖目标目录下的同名文件，并保留目标独有的文件。`remote` 通过 SSH 和 tar 逐台传输，任一主机失败时以非零状态退出。此前已推送的节点保留已写入的配置。正式节点的重启由各自的发布流程执行。

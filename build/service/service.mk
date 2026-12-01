@@ -24,7 +24,7 @@ target_go = GOOS="$$service_goos" GOARCH="$$service_goarch" GOAMD64=v1 CGO_ENABL
 # 已存在的符号链接按物理路径解析，尚未创建的子目录也参与重叠检查。
 check-output:
 	@set -eu; \
-	case "$$BINARY_NAME" in ''|.|..|*/*|control|supervise|deploy_local_node.sh|.binary-name|*[[:cntrl:]]*) \
+	case "$$BINARY_NAME" in ''|.|..|*/*|control|supervise|deploy_local_node.sh|sync_files.sh|.binary-name|*[[:cntrl:]]*) \
 		echo "Invalid BINARY_NAME: $$BINARY_NAME" >&2; exit 1;; esac; \
 	resolve() ( \
 		set -f; IFS=/; path=; case "$$1" in /*) ;; *) path=$$(pwd -P);; esac; \
@@ -103,7 +103,7 @@ package-test: build-test
 package package-test:
 	mkdir -p "$(out)/conf.example" "$(out)/log" "$(out)/status/$$BINARY_NAME"
 	cp -R conf.example/. "$(out)/conf.example/"
-	install -m 755 "$$BAIZE_TEMPLATE/control" "$$BAIZE_TEMPLATE/supervise" "$$BAIZE_TEMPLATE/deploy_local_node.sh" "$(out)/bin/"
+	install -m 755 "$$BAIZE_TEMPLATE/control" "$$BAIZE_TEMPLATE/supervise" "$$BAIZE_TEMPLATE/deploy_local_node.sh" "$$BAIZE_TEMPLATE/sync_files.sh" "$(out)/bin/"
 	printf '%s\n' "$$BINARY_NAME" > "$(out)/bin/.binary-name"
 else
 package package-test:
