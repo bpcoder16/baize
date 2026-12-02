@@ -19,23 +19,36 @@ func TestProject(t *testing.T) {
 			files: map[string]string{
 				"go.mod":                "module shop\n",
 				"main.go":               `"shop/bootstrap"`,
-				"bootstrap/service.go":  `"shop/internal/http/router"`,
+				"bootstrap/service.go":  "return nil",
 				"bootstrap/resource.go": "return nil",
-				"openapi/v1.go":         "@title shop",
-				"Makefile":              "OPENAPI_MODULES ?= v1",
 				"conf.example/app.yaml": `appName: "shop"`,
 			},
-			absent: []string{"internal/infra", "internal/nats"},
+			absent: []string{"internal/infra", "internal/nats", "internal/http", "openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml"},
+		},
+		{
+			name:     "http only",
+			services: []string{"http"},
+			files: map[string]string{
+				"bootstrap/service.go":   `"shop/internal/http/router"`,
+				"openapi/v1.go":          "@title shop",
+				"Makefile":               "OPENAPI_MODULES ?= v1",
+				"conf.example/gin.yaml":  "",
+				"conf.example/http.yaml": "",
+			},
 		},
 		{
 			name:      "mysql only",
 			resources: []string{"mysql"},
 			files: map[string]string{
 				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.DefaultResourceName)`,
+				"bootstrap/service.go":            "return nil",
 				"internal/infra/mysql/db.go":      `const DefaultResourceName = "default"`,
 				"conf.example/mysql.default.yaml": "",
 			},
-			absent: []string{"internal/infra/redis", "internal/infra/mysql/.gitkeep"},
+			absent: []string{
+				"internal/infra/redis", "internal/infra/mysql/.gitkeep",
+				"internal/http", "openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
+			},
 		},
 		{
 			name: "user", resources: []string{"mysql:biucards", "redis:biucards", "mysql:archive"},

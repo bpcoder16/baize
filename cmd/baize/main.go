@@ -17,7 +17,7 @@ import (
 const usage = `Baize 服务脚手架
 
 用法
-  baize new [选项] <项目名>   创建 Go 服务，默认生成无需外部资源的 Gin HTTP 服务
+  baize new [选项] <项目名>   创建 Go 项目，按选项接入资源和服务
   baize version             显示当前 CLI 版本
   baize help                显示此帮助
 
@@ -62,7 +62,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		f := flag.NewFlagSet("new", flag.ContinueOnError)
 		f.SetOutput(diagnostics)
 		f.Usage = func() {
-			_, _ = fmt.Fprintln(diagnostics, "用法: baize new [选项] 项目名\n项目名同时用作 Go 模块名。生成项目使用与当前 CLI 相同的 Baize 版本。")
+			_, _ = fmt.Fprintln(diagnostics, "用法: baize new [选项] 项目名\n项目名同时用作 Go 模块名。生成项目使用与当前 CLI 相同的 Baize 版本。\n资源和服务按显式选项生成。省略这两类选项时只生成基础骨架。")
 			f.PrintDefaults()
 		}
 		f.Func(
@@ -75,7 +75,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) int {
 		)
 		f.Func(
 			"service",
-			"可重复。省略时使用 http。可选 "+scaffold.ServiceChoices(),
+			"可重复。按传入值登记服务。可选 "+scaffold.ServiceChoices(),
 			func(v string) error {
 				opts.Services = append(opts.Services, v)
 				return nil

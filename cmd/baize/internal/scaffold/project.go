@@ -19,7 +19,7 @@ const baizeModule = "github.com/bpcoder16/baize"
 type Options struct {
 	Name      string   // 同时用于项目目录、Go 模块和二进制。
 	Resources []string // 格式为“类型[:实例名]”，实例名省略时使用 default。
-	Services  []string // 按类型选择服务，命名服务使用“类型:实例名”。列表为空时生成 HTTP 服务。
+	Services  []string // 按类型选择服务，命名服务使用“类型:实例名”。列表为空时按一次性任务装配。
 }
 
 // resourceSpec 将 CLI 资源选项映射到启动装配包和示例配置。
@@ -221,9 +221,6 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 }
 
 func (p *project) selectServices(selection []string, resources map[string]bool) error {
-	if len(selection) == 0 {
-		selection = []string{"http"}
-	}
 	port := 8889
 	for _, raw := range selection {
 		kind, name, named := strings.Cut(raw, ":")

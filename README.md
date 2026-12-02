@@ -37,7 +37,7 @@ Pixiu 提供数据库连接、WebSocket、NATS 等基础组件。Baize 在这些
 ```sh
 go install github.com/bpcoder16/baize/cmd/baize@latest
 baize version
-baize new order-service
+baize new --service http order-service
 cd order-service
 cp -R conf.example conf
 go run .
@@ -45,9 +45,12 @@ go run .
 
 `baize new` 需要本机安装 Git 并设置提交者的姓名和邮箱。生成完成后会在新目录初始化 `main` 分支，提交 `初始化完成 Baize 骨架代码`。初始提交失败时，CLI 会返回 Git 错误并清理暂存目录。
 
-项目名同时用作目录名和 Go 模块名。默认生成一个 Gin HTTP 服务，可通过 `/health` 和 `/ready` 检查启动状态。生成的 Makefile 复用 Baize 打包规则。运行 `make openapi` 后用 `go run -tags=with_openapi .` 启动，即可打开 `/docs/v1`。
+项目名同时用作目录名和 Go 模块名。资源和服务按选项生成，省略两类选项时只创建基础骨架。上面的命令显式启用了 Gin HTTP，可通过 `/health` 和 `/ready` 检查启动状态。生成的 Makefile 复用 Baize 打包规则。运行 `make openapi` 后用 `go run -tags=with_openapi .` 启动，即可打开 `/docs/v1`。
 
 ```sh
+# 一次性任务，仅接入默认 MySQL 实例
+baize new --resource mysql db-task
+
 # HTTP 服务，连接同名的 MySQL 和 Redis
 baize new --resource mysql:biucards --resource redis:biucards --service http user-service
 

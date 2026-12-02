@@ -23,8 +23,8 @@ import (
 )
 
 func services() []baize.Service {
-	return []baize.Service{
+	[[if .ServiceCalls]]return []baize.Service{
 		[[range .ServiceCalls]][[.]],
 		[[end]]
-	}
+	}[[else]]return nil[[end]]
 }
