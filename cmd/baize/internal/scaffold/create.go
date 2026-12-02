@@ -80,5 +80,8 @@ func Create(ctx context.Context, parent, version string, opts Options) (err erro
 	if tidyErr := tidy.Run(); tidyErr != nil {
 		return fmt.Errorf("go mod tidy: %w", tidyErr)
 	}
+	if gitErr := initGitRepository(ctx, stage); gitErr != nil {
+		return gitErr
+	}
 	return os.Rename(stage, target)
 }

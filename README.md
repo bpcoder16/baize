@@ -43,6 +43,8 @@ cp -R conf.example conf
 go run .
 ```
 
+`baize new` 需要本机安装 Git 并设置提交者的姓名和邮箱。生成完成后会在新目录初始化 `main` 分支，提交 `初始化完成 Baize 骨架代码`。初始提交失败时，CLI 会返回 Git 错误并清理暂存目录。
+
 项目名同时用作目录名和 Go 模块名。默认生成一个 Gin HTTP 服务，可通过 `/health` 和 `/ready` 检查启动状态。生成的 Makefile 复用 Baize 打包规则。运行 `make openapi` 后用 `go run -tags=with_openapi .` 启动，即可打开 `/docs/v1`。
 
 ```sh
