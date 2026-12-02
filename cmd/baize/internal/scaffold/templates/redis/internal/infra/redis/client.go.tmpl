@@ -4,12 +4,12 @@ import (
 	"github.com/bpcoder16/pixiu/infra/redisx"
 	goredis "github.com/redis/go-redis/v9"
 )
-[[range .RedisInstances]][[$accessor := "Client"]][[if ne .Name "default"]][[$accessor = print .Prefix "Client"]][[end]]
+[[range .RedisInstances]]
 // [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] Redis 实例名。
 const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
 
-// [[$accessor]] 返回共享的 [[.Name]] Redis 客户端，执行命令时传入当前上下文。
-func [[$accessor]]() *goredis.Client {
+// [[.ClientName]] 返回共享的 [[.Name]] Redis 客户端，执行命令时传入当前上下文。
+func [[.ClientName]]() *goredis.Client {
 	return redisx.Named([[.Prefix]]ResourceName).Client()
 }
 [[end]]

@@ -11,6 +11,13 @@ type namedInstance struct {
 	Prefix string
 }
 
+func (i namedInstance) ClientName() string {
+	if i.Name == "default" {
+		return "Client"
+	}
+	return i.Prefix + "Client"
+}
+
 func namedInstances(names []string) []namedInstance {
 	// Default 始终留给名为 default 的实例。其他名称转换后重名时按声明顺序加后缀。
 	used := map[string]bool{"Default": true}

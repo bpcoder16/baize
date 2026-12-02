@@ -96,6 +96,7 @@ type project struct {
 	ResourceCalls   []string           // 写入启动清单的资源构造调用。
 	Databases       []databaseResource // 按类型生成数据库访问函数和仓储会话。
 	RedisInstances  []namedInstance    // 生成 Redis 实例常量和客户端访问函数。
+	NATSInstances   []namedInstance    // 生成 NATS 实例常量和客户端访问函数。
 	ServiceNames    []string           // 服务在启动清单中的名称，命名服务带实例名。
 	ServiceCalls    []string           // 写入启动清单的服务构造调用。
 	configs         []configFile       // 按选择生成的组件配置。
@@ -149,9 +150,9 @@ type instanceGroup struct {
 	names []string
 }
 
-func (p *project) selectResources(selection []string) (map[string]bool, error) {
+func (p *project) selectResources(selection []string) (map[string]string, error) {
 	groups := make(map[string][]instanceGroup)
-	resources := make(map[string]bool)
+	resourceReferences := make(map[string]string)
 	filenames := make(map[string]bool)
 	for _, raw := range selection {
 		selector, name, named := strings.Cut(raw, ":")
@@ -171,7 +172,6 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 			return nil, fmt.Errorf("资源配置重名 %q", file)
 		}
 		filenames[strings.ToLower(file)] = true
-		resources[r.kind+":"+name] = true
 		// 相邻的同版本 ES 实例可共用 Named。交替声明的主版本仍按输入顺序打开。
 		variants := groups[r.kind]
 		if len(variants) == 0 || variants[len(variants)-1].spec != r {
@@ -186,7 +186,7 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		p.Features[r.kind] = true
 		p.configs = append(p.configs, configFile{sample: r.sample, name: file})
 		dir := "internal/infra/" + r.kind
-		if r.databaseType == "" && r.kind != "redis" && !slices.Contains(p.dirs, dir) {
+		if r.databaseType == "" && r.kind != "redis" && r.kind != "nats" && !slices.Contains(p.dirs, dir) {
 			p.dirs = append(p.dirs, dir)
 		}
 	}
@@ -209,10 +209,16 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 			case kind == "redis":
 				p.RedisInstances = namedInstances(group.names)
 				args = namedInstanceArguments(kind, p.RedisInstances)
+			case kind == "nats":
+				p.NATSInstances = namedInstances(group.names)
+				args = namedInstanceArguments(kind, p.NATSInstances)
 			default:
 				for _, name := range group.names {
 					args = append(args, strconv.Quote(name))
 				}
+			}
+			for i, name := range group.names {
+				resourceReferences[kind+":"+name] = args[i]
 			}
 			calls = append(calls, path.Base(boot)+"."+fn+"("+strings.Join(args, ", ")+")")
 		}
@@ -223,10 +229,10 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		}
 		p.ResourceCalls = append(p.ResourceCalls, call)
 	}
-	return resources, nil
+	return resourceReferences, nil
 }
 
-func (p *project) selectServices(selection []string, resources map[string]bool) error {
+func (p *project) selectServices(selection []string, resourceReferences map[string]string) error {
 	port := 8889
 	for _, raw := range selection {
 		kind, name, named := strings.Cut(raw, ":")
@@ -241,7 +247,9 @@ func (p *project) selectServices(selection []string, resources map[string]bool) 
 		}) {
 			return fmt.Errorf("服务重名 %q", raw)
 		}
-		if dep := serviceTypes[i].requires; dep != "" && !resources[dep+":"+name] {
+		dep := serviceTypes[i].requires
+		resourceReference := resourceReferences[dep+":"+name]
+		if dep != "" && resourceReference == "" {
 			return fmt.Errorf("%s 需要 --resource %s:%s", raw, dep, name)
 		}
 		p.ServiceNames = append(p.ServiceNames, raw)
@@ -255,7 +263,7 @@ func (p *project) selectServices(selection []string, resources map[string]bool) 
 			call = "cronboot.Service(cron.Registry)"
 			p.configs = append(p.configs, configFile{sample: "cron", name: "cron"})
 		case "nats-consumer":
-			call = fmt.Sprintf("natsboot.ConsumerService(%q, natsrouter.JetStream, natsrouter.Core)", name)
+			call = fmt.Sprintf("natsboot.ConsumerService(%s, natsrouter.JetStream, natsrouter.Core)", resourceReference)
 			p.configs = append(p.configs, configFile{sample: "nats-register.default", name: "nats-register." + name})
 		case "realtime":
 			if port > 65535 {

@@ -1,0 +1,12 @@
+package nats
+
+import "github.com/bpcoder16/pixiu/infra/natsx"
+[[range .NATSInstances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] NATS 实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.ClientName]] 返回共享的 [[.Name]] NATS 客户端。
+func [[.ClientName]]() *natsx.Client {
+	return natsx.Named([[.Prefix]]ResourceName)
+}
+[[end]]

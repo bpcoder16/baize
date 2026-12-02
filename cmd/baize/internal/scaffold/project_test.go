@@ -163,12 +163,16 @@ func TestProject(t *testing.T) {
 			name:      "nats publisher only",
 			resources: []string{"nats"},
 			files: map[string]string{
+				"bootstrap/resource.go": `natsboot.Instances(nats.DefaultResourceName)`,
+				"internal/infra/nats/client.go": `func Client() *natsx.Client {
+	return natsx.Named(DefaultResourceName)
+}`,
 				"internal/nats/publisher/.gitkeep": "",
 				"conf.example/nats.default.yaml":   "",
 			},
 			absent: []string{
 				"internal/nats/router", "internal/nats/consumer", "conf.example/nats-register.default.yaml",
-				"internal/model", "internal/repository",
+				"internal/infra/nats/.gitkeep", "internal/model", "internal/repository",
 			},
 		},
 		{
@@ -176,15 +180,30 @@ func TestProject(t *testing.T) {
 			resources: []string{"nats"},
 			services:  []string{"nats-consumer:default"},
 			files: map[string]string{
-				"bootstrap/service.go":                    `ConsumerService("default", natsrouter.JetStream, natsrouter.Core)`,
+				"bootstrap/service.go":                    `ConsumerService(nats.DefaultResourceName, natsrouter.JetStream, natsrouter.Core)`,
 				"conf.example/nats-register.default.yaml": "",
 				"internal/nats/router/registry.go":        "package router",
 				"internal/nats/consumer/.gitkeep":         "",
 				"internal/nats/publisher/.gitkeep":        "",
-				"internal/infra/nats/.gitkeep":            "",
+				"internal/infra/nats/client.go":           `const DefaultResourceName = "default"`,
 				"README.md":                               "internal/nats/router/registry.go",
 			},
 			absent: []string{"internal/http", "internal/consumer", "openapi", "conf.example/gin.yaml"},
+		},
+		{
+			name:      "nats multiple instances",
+			resources: []string{"nats:order-events", "nats:order_events"},
+			services:  []string{"nats-consumer:order_events"},
+			files: map[string]string{
+				"bootstrap/resource.go": `natsboot.Instances(nats.OrderEventsResourceName, nats.OrderEvents2ResourceName)`,
+				"bootstrap/service.go":  `ConsumerService(nats.OrderEvents2ResourceName, natsrouter.JetStream, natsrouter.Core)`,
+				"internal/infra/nats/client.go": `func OrderEvents2Client() *natsx.Client {
+	return natsx.Named(OrderEvents2ResourceName)
+}`,
+				"conf.example/nats.order-events.yaml":          "",
+				"conf.example/nats.order_events.yaml":          "",
+				"conf.example/nats-register.order_events.yaml": "",
+			},
 		},
 		{
 			name: "realtime", services: []string{"realtime:app", "realtime:admin"},
