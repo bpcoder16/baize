@@ -102,6 +102,13 @@ func (p *project) render(dir, baizeDir, version string) error {
 	return nil
 }
 
+func formatResourceCall(name string, args []string) string {
+	if len(args) <= 1 {
+		return name + "(" + strings.Join(args, ", ") + ")"
+	}
+	return name + "(\n" + strings.Join(args, ",\n") + ",\n)"
+}
+
 func replaceSetting(content, from, to string) (string, error) {
 	if strings.Count(content, from) != 1 {
 		return "", fmt.Errorf("示例配置需要唯一的 %q", from)

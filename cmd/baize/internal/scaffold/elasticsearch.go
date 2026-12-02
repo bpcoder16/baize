@@ -22,7 +22,7 @@ func (p *project) addElasticsearch(groups []instanceGroup) {
 		p.ElasticsearchInstances = append(p.ElasticsearchInstances, instances...)
 		p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/"+group.spec.boot)
 		args := namedInstanceArguments("elasticsearch", instances)
-		calls = append(calls, version+".Named("+strings.Join(args, ", ")+")")
+		calls = append(calls, formatResourceCall(version+".Named", args))
 	}
-	p.ResourceCalls = append(p.ResourceCalls, "elasticsearchboot.Instances("+strings.Join(calls, ", ")+")")
+	p.ResourceCalls = append(p.ResourceCalls, formatResourceCall("elasticsearchboot.Instances", calls))
 }

@@ -2,20 +2,43 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 	"[[.Name]]/errorcode"
+
 	"github.com/gin-gonic/gin"
 )
 
+// Response 是 HTTP 接口的统一业务响应。
 type Response struct {
-	Code int `json:"code"`
-	Msg string `json:"msg"`
+	// 业务状态码，0 表示成功，其余值表示业务错误。
+	Code int `json:"code" example:"0"`
+	// 响应消息，成功时默认为“成功”，也可携带操作提示；失败时为错误原因。
+	Msg string `json:"msg" example:"成功"`
+	// 响应数据，具体结构以接口 @Success 中的 data 类型为准
 	Data any `json:"data,omitempty"`
 }
 
-func returnSuccessJson(c *gin.Context, data any) {
-	c.JSON(http.StatusOK, Response{Code: errorcode.Success, Msg: errorcode.CodeMsg(errorcode.Success), Data: data})
+func returnErrJson(ctx *gin.Context, code int, extraMsg ...string) {
+	extraMsgStr := strings.Join(extraMsg, ";")
+	ctx.JSON(http.StatusOK, Response{
+		Code: code,
+		Msg: func() string {
+			if len(extraMsg) > 0 {
+				return extraMsgStr
+			}
+			return errorcode.CodeMsg(code)
+		}(),
+	})
 }
 
-func returnErrJson(c *gin.Context, code int) {
-	c.JSON(http.StatusOK, Response{Code: code, Msg: errorcode.CodeMsg(code)})
+func returnSuccessJson(ctx *gin.Context, data any) {
+	returnSuccessJsonWithMessage(ctx, data, errorcode.CodeMsg(errorcode.Success))
+}
+
+func returnSuccessJsonWithMessage(ctx *gin.Context, data any, msg string) {
+	ctx.JSON(http.StatusOK, Response{
+		Code: errorcode.Success,
+		Msg:  msg,
+		Data: data,
+	})
 }

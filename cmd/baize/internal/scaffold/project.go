@@ -231,7 +231,7 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 		for i, name := range group.names {
 			resourceReferences[kind+":"+name] = args[i]
 		}
-		p.ResourceCalls = append(p.ResourceCalls, path.Base(boot)+".Instances("+strings.Join(args, ", ")+")")
+		p.ResourceCalls = append(p.ResourceCalls, formatResourceCall(path.Base(boot)+".Instances", args))
 	}
 	return resourceReferences, nil
 }
@@ -261,7 +261,9 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 		var call string
 		switch kind {
 		case "http":
-			call = `httpboot.Gin(router.Register, ginx.OpenAPIModule{Name: "v1", Title: "V1"})`
+			call = `httpboot.Gin(router.Register,
+	ginx.OpenAPIModule{Name: "v1", Title: "V1"},
+)`
 			p.configs = append(p.configs, configFile{sample: "http", name: "http"}, configFile{sample: "gin", name: "gin"})
 		case "cron":
 			call = "cronboot.Service(cron.Registry)"

@@ -34,13 +34,35 @@ func TestProject(t *testing.T) {
 			name:     "http only",
 			services: []string{"http"},
 			files: map[string]string{
-				"bootstrap/service.go":             `"shop/internal/http/router"`,
+				"bootstrap/service.go": `package bootstrap
+
+import (
+	baize "github.com/bpcoder16/baize/bootstrap"
+
+	"shop/internal/http/router"
+	_ "shop/openapi"
+
+	"github.com/bpcoder16/baize/bootstrap/httpboot"
+	"github.com/bpcoder16/pixiu/infra/ginx"
+)
+
+func services() []baize.Service {
+	return []baize.Service{
+		httpboot.Gin(router.Register,
+			ginx.OpenAPIModule{Name: "v1", Title: "V1"},
+		),
+	}
+}`,
 				"openapi/v1.go":                    "@title shop",
 				"Makefile":                         "OPENAPI_MODULES ?= v1",
 				"conf.example/gin.yaml":            "",
 				"conf.example/http.yaml":           "",
 				"internal/model/request/.gitkeep":  "",
 				"internal/model/response/.gitkeep": "",
+				"internal/http/handler/base.go":    "func returnSuccessJsonWithMessage(ctx *gin.Context, data any, msg string)",
+				"internal/http/handler/base_params_validator.go": `if err = ctx.ShouldBind(paramsPtr); err != nil {
+		returnErrJson(ctx, errorcode.ErrParams, err.Error())
+	}`,
 			},
 			absent: []string{"internal/model/entity", "internal/repository"},
 		},
@@ -95,7 +117,11 @@ func TestProject(t *testing.T) {
 			name:      "redis multiple instances",
 			resources: []string{"redis:read-replica", "redis", "redis:read_replica"},
 			files: map[string]string{
-				"bootstrap/resource.go": `redisboot.Instances(redis.ReadReplicaResourceName, redis.DefaultResourceName, redis.ReadReplica2ResourceName)`,
+				"bootstrap/resource.go": `redisboot.Instances(
+			redis.ReadReplicaResourceName,
+			redis.DefaultResourceName,
+			redis.ReadReplica2ResourceName,
+		),`,
 				"internal/infra/redis/client.go": `func ReadReplica2Client() *goredis.Client {
 	return redisx.Named(ReadReplica2ResourceName).Client()
 }`,
@@ -119,7 +145,10 @@ func TestProject(t *testing.T) {
 			name:      "OSS named instances",
 			resources: []string{"aliyunossx:assets", "aliyunossx:archive"},
 			files: map[string]string{
-				"bootstrap/resource.go": `aliyunossboot.Instances(aliyunossx.AssetsResourceName, aliyunossx.ArchiveResourceName)`,
+				"bootstrap/resource.go": `aliyunossboot.Instances(
+			aliyunossx.AssetsResourceName,
+			aliyunossx.ArchiveResourceName,
+		),`,
 				"internal/infra/aliyunossx/client.go": `func AssetsClient() *ossx.Client {
 	return ossx.Named(AssetsResourceName)
 }`,
@@ -144,7 +173,10 @@ func TestProject(t *testing.T) {
 			name:      "STS multiple instances",
 			resources: []string{"aliyunstsx", "aliyunstsx:backup"},
 			files: map[string]string{
-				"bootstrap/resource.go": `aliyunstsboot.Instances(aliyunstsx.DefaultResourceName, aliyunstsx.BackupResourceName)`,
+				"bootstrap/resource.go": `aliyunstsboot.Instances(
+			aliyunstsx.DefaultResourceName,
+			aliyunstsx.BackupResourceName,
+		),`,
 				"internal/infra/aliyunstsx/client.go": `func BackupClient() *stsx.Client {
 	return stsx.Named(BackupResourceName)
 }`,
@@ -168,7 +200,10 @@ func TestProject(t *testing.T) {
 			name:      "Aliyun ES named instances",
 			resources: []string{"aliyunesx:search-control", "aliyunesx:archive"},
 			files: map[string]string{
-				"bootstrap/resource.go": `aliyunesboot.Instances(aliyunesx.SearchControlResourceName, aliyunesx.ArchiveResourceName)`,
+				"bootstrap/resource.go": `aliyunesboot.Instances(
+			aliyunesx.SearchControlResourceName,
+			aliyunesx.ArchiveResourceName,
+		),`,
 				"internal/infra/aliyunesx/client.go": `func SearchControlClient() *esx.Client {
 	return esx.Named(SearchControlResourceName)
 }`,
@@ -181,7 +216,10 @@ func TestProject(t *testing.T) {
 			name: "user", resources: []string{"mysql:accounts", "redis:accounts", "mysql:archive"},
 			services: []string{"http", "cron"},
 			files: map[string]string{
-				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.AccountsResourceName, mysql.ArchiveResourceName)`,
+				"bootstrap/resource.go": `mysqlboot.Instances(
+			mysql.AccountsResourceName,
+			mysql.ArchiveResourceName,
+		),`,
 				"conf.example/mysql.archive.yaml": "", "conf.example/redis.accounts.yaml": "",
 				"internal/infra/mysql/db.go":     "func AccountsMasterDB",
 				"internal/infra/redis/client.go": "func AccountsClient() *goredis.Client",
@@ -206,7 +244,14 @@ func TestProject(t *testing.T) {
 				"mysql:_",
 			},
 			files: map[string]string{
-				"bootstrap/resource.go":      `mysqlboot.Instances(mysql.Default2ResourceName, mysql.DefaultResourceName, mysql.ReadReplicaResourceName, mysql.ReadReplica2ResourceName, mysql.Instance42ResourceName, mysql.InstanceResourceName)`,
+				"bootstrap/resource.go": `mysqlboot.Instances(
+			mysql.Default2ResourceName,
+			mysql.DefaultResourceName,
+			mysql.ReadReplicaResourceName,
+			mysql.ReadReplica2ResourceName,
+			mysql.Instance42ResourceName,
+			mysql.InstanceResourceName,
+		),`,
 				"internal/infra/mysql/db.go": `mysqlx.Named(ReadReplica2ResourceName).SlaveDB(ctx)`,
 			},
 			sessions: []string{
@@ -219,7 +264,10 @@ func TestProject(t *testing.T) {
 			name:      "mixed GORM resources",
 			resources: []string{"postgresql", "mysql", "postgresql:archive", "mysql:archive"},
 			files: map[string]string{
-				"bootstrap/resource.go":                `postgresqlboot.Instances(postgresql.DefaultResourceName, postgresql.ArchiveResourceName)`,
+				"bootstrap/resource.go": `postgresqlboot.Instances(
+			postgresql.DefaultResourceName,
+			postgresql.ArchiveResourceName,
+		),`,
 				"internal/infra/postgresql/db.go":      `postgresqlx.Named(ArchiveResourceName).MasterDB(ctx)`,
 				"conf.example/postgresql.archive.yaml": "",
 				"conf.example/mysql.archive.yaml":      "",
@@ -269,8 +317,11 @@ func TestProject(t *testing.T) {
 			resources: []string{"nats:order-events", "nats:order_events"},
 			services:  []string{"nats-consumer:order_events"},
 			files: map[string]string{
-				"bootstrap/resource.go": `natsboot.Instances(nats.OrderEventsResourceName, nats.OrderEvents2ResourceName)`,
-				"bootstrap/service.go":  `ConsumerService(nats.OrderEvents2ResourceName, natsrouter.JetStream, natsrouter.Core)`,
+				"bootstrap/resource.go": `natsboot.Instances(
+			nats.OrderEventsResourceName,
+			nats.OrderEvents2ResourceName,
+		),`,
+				"bootstrap/service.go": `ConsumerService(nats.OrderEvents2ResourceName, natsrouter.JetStream, natsrouter.Core)`,
 				"internal/infra/nats/client.go": `func OrderEvents2Client() *natsx.Client {
 	return natsx.Named(OrderEvents2ResourceName)
 }`,
@@ -287,13 +338,31 @@ func TestProject(t *testing.T) {
 			},
 		},
 		{
+			name:      "one Elasticsearch version with multiple instances",
+			resources: []string{"elasticsearch-v7", "elasticsearch-v7:archive"},
+			files: map[string]string{
+				"bootstrap/resource.go": `elasticsearchboot.Instances(v7.Named(
+			elasticsearch.V7DefaultResourceName,
+			elasticsearch.V7ArchiveResourceName,
+		)),`,
+			},
+		},
+		{
 			name: "mixed Elasticsearch versions",
 			resources: []string{
 				"elasticsearch-v7", "elasticsearch-v8", "elasticsearch-v7:default1",
 				"elasticsearch-v9:search", "elasticsearch-v7:v7-default",
 			},
 			files: map[string]string{
-				"bootstrap/resource.go":                         `elasticsearchboot.Instances(v7.Named(elasticsearch.V7DefaultResourceName, elasticsearch.V7Default1ResourceName, elasticsearch.V7V7DefaultResourceName), v8.Named(elasticsearch.V8DefaultResourceName), v9.Named(elasticsearch.V9SearchResourceName))`,
+				"bootstrap/resource.go": `elasticsearchboot.Instances(
+			v7.Named(
+				elasticsearch.V7DefaultResourceName,
+				elasticsearch.V7Default1ResourceName,
+				elasticsearch.V7V7DefaultResourceName,
+			),
+			v8.Named(elasticsearch.V8DefaultResourceName),
+			v9.Named(elasticsearch.V9SearchResourceName),
+		),`,
 				"internal/infra/elasticsearch/client.go":        `const V7DefaultResourceName = "v7-default"`,
 				"conf.example/elasticsearch.v7-v7-default.yaml": "",
 				"conf.example/elasticsearch.v8-default.yaml":    "",
