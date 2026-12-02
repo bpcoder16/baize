@@ -129,6 +129,55 @@ func TestProject(t *testing.T) {
 			absent: []string{"conf.example/aliyunossx.default.yaml"},
 		},
 		{
+			name:      "STS default instance",
+			resources: []string{"aliyunstsx"},
+			files: map[string]string{
+				"bootstrap/resource.go": `aliyunstsboot.Instances(aliyunstsx.DefaultResourceName)`,
+				"internal/infra/aliyunstsx/client.go": `func DefaultClient() *stsx.Client {
+	return stsx.Named(DefaultResourceName)
+}`,
+				"conf.example/aliyunstsx.default.yaml": `region: "cn-hangzhou"`,
+			},
+			absent: []string{"conf.example/aliyunstsx.oss.yaml", "internal/model", "internal/repository"},
+		},
+		{
+			name:      "STS multiple instances",
+			resources: []string{"aliyunstsx", "aliyunstsx:backup"},
+			files: map[string]string{
+				"bootstrap/resource.go": `aliyunstsboot.Instances(aliyunstsx.DefaultResourceName, aliyunstsx.BackupResourceName)`,
+				"internal/infra/aliyunstsx/client.go": `func BackupClient() *stsx.Client {
+	return stsx.Named(BackupResourceName)
+}`,
+				"conf.example/aliyunstsx.default.yaml": "",
+				"conf.example/aliyunstsx.backup.yaml":  "",
+			},
+		},
+		{
+			name:      "Aliyun ES default instance",
+			resources: []string{"aliyunesx"},
+			files: map[string]string{
+				"bootstrap/resource.go": `aliyunesboot.Instances(aliyunesx.DefaultResourceName)`,
+				"internal/infra/aliyunesx/client.go": `func DefaultClient() *esx.Client {
+	return esx.Named(DefaultResourceName)
+}`,
+				"conf.example/aliyunesx.default.yaml": `instanceID: "es-example"`,
+			},
+			absent: []string{"conf.example/aliyunesx.search-control.yaml", "internal/model", "internal/repository"},
+		},
+		{
+			name:      "Aliyun ES named instances",
+			resources: []string{"aliyunesx:search-control", "aliyunesx:archive"},
+			files: map[string]string{
+				"bootstrap/resource.go": `aliyunesboot.Instances(aliyunesx.SearchControlResourceName, aliyunesx.ArchiveResourceName)`,
+				"internal/infra/aliyunesx/client.go": `func SearchControlClient() *esx.Client {
+	return esx.Named(SearchControlResourceName)
+}`,
+				"conf.example/aliyunesx.search-control.yaml": "",
+				"conf.example/aliyunesx.archive.yaml":        "",
+			},
+			absent: []string{"conf.example/aliyunesx.default.yaml"},
+		},
+		{
 			name: "user", resources: []string{"mysql:accounts", "redis:accounts", "mysql:archive"},
 			services: []string{"http", "cron"},
 			files: map[string]string{
@@ -326,7 +375,7 @@ func TestElasticsearchDefaultClient(t *testing.T) {
 }
 
 func TestUnsupportedResources(t *testing.T) {
-	for _, resource := range []string{"clickhouse", "sqlite", "aliyunstsx", "aliyunesx"} {
+	for _, resource := range []string{"clickhouse", "sqlite"} {
 		t.Run(resource, func(t *testing.T) {
 			if _, err := newProject(Options{Name: "shop", Resources: []string{resource}}); err == nil {
 				t.Errorf("accepted unsupported resource %q", resource)

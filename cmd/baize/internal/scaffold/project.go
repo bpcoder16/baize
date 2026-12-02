@@ -41,6 +41,8 @@ var resourceTypes = []resourceSpec{
 	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", ""},
 	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", ""},
 	{"aliyunossx", "aliyunossx", "aliyunossboot", "aliyunossx.default", ""},
+	{"aliyunstsx", "aliyunstsx", "aliyunstsboot", "aliyunstsx.oss", ""},
+	{"aliyunesx", "aliyunesx", "aliyunesboot", "aliyunesx.search-control", ""},
 }
 
 // serviceSpec 定义 CLI 支持的服务类型及其参数校验规则。
@@ -100,6 +102,8 @@ type project struct {
 	NATSInstances          []namedInstance    // 生成 NATS 实例常量和客户端访问函数。
 	ElasticsearchInstances []namedInstance    // 生成带主版本前缀的 Elasticsearch 客户端访问函数。
 	AliyunOSSInstances     []namedInstance    // 生成 OSS 实例常量和客户端访问函数。
+	AliyunSTSInstances     []namedInstance    // 生成 STS 实例常量和客户端访问函数。
+	AliyunESInstances      []namedInstance    // 生成阿里云 ES 管理端实例常量和客户端访问函数。
 	ServiceNames           []string           // 服务在启动清单中的名称，命名服务带实例名。
 	ServiceCalls           []string           // 写入启动清单的服务构造调用。
 	configs                []configFile       // 按选择生成的组件配置。
@@ -213,6 +217,12 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 		case kind == "aliyunossx":
 			p.AliyunOSSInstances = namedInstances(group.names)
 			args = namedInstanceArguments(kind, p.AliyunOSSInstances)
+		case kind == "aliyunstsx":
+			p.AliyunSTSInstances = namedInstances(group.names)
+			args = namedInstanceArguments(kind, p.AliyunSTSInstances)
+		case kind == "aliyunesx":
+			p.AliyunESInstances = namedInstances(group.names)
+			args = namedInstanceArguments(kind, p.AliyunESInstances)
 		default:
 			for _, name := range group.names {
 				args = append(args, strconv.Quote(name))
