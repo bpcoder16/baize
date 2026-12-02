@@ -95,6 +95,7 @@ type project struct {
 	ResourceImports []string           // 资源装配需要导入的 Go 包路径。
 	ResourceCalls   []string           // 写入启动清单的资源构造调用。
 	Databases       []databaseResource // 按类型生成数据库访问函数和仓储会话。
+	RedisInstances  []namedInstance    // 生成 Redis 实例常量和客户端访问函数。
 	ServiceNames    []string           // 服务在启动清单中的名称，命名服务带实例名。
 	ServiceCalls    []string           // 写入启动清单的服务构造调用。
 	configs         []configFile       // 按选择生成的组件配置。
@@ -185,7 +186,7 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		p.Features[r.kind] = true
 		p.configs = append(p.configs, configFile{sample: r.sample, name: file})
 		dir := "internal/infra/" + r.kind
-		if r.databaseType == "" && !slices.Contains(p.dirs, dir) {
+		if r.databaseType == "" && r.kind != "redis" && !slices.Contains(p.dirs, dir) {
 			p.dirs = append(p.dirs, dir)
 		}
 	}
@@ -202,9 +203,13 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 				fn = "Named"
 			}
 			var args []string
-			if group.spec.databaseType != "" {
+			switch {
+			case group.spec.databaseType != "":
 				args = p.databaseArguments(group.spec, group.names)
-			} else {
+			case kind == "redis":
+				p.RedisInstances = namedInstances(group.names)
+				args = namedInstanceArguments(kind, p.RedisInstances)
+			default:
 				for _, name := range group.names {
 					args = append(args, strconv.Quote(name))
 				}

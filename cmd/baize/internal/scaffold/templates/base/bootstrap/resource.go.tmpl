@@ -2,7 +2,8 @@ package bootstrap
 
 import (
 	[[range .Databases]]"[[$.Name]]/internal/infra/[[.Kind]]"
-	[[end]][[if .Databases]]
+	[[end]][[if .RedisInstances]]"[[.Name]]/internal/infra/redis"
+	[[end]][[if or .Databases .RedisInstances]]
 	[[end]]baize "github.com/bpcoder16/baize/bootstrap"
 	[[range .ResourceImports]][[printf "%q" .]]
 	[[end]]

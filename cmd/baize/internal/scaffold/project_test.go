@@ -80,14 +80,38 @@ func TestProject(t *testing.T) {
 			absent: []string{"internal/infra/mysql", "internal/infra/postgresql/.gitkeep"},
 		},
 		{
+			name:      "redis only",
+			resources: []string{"redis"},
+			files: map[string]string{
+				"bootstrap/resource.go": `redisboot.Instances(redis.DefaultResourceName)`,
+				"internal/infra/redis/client.go": `func Client() *goredis.Client {
+	return redisx.Named(DefaultResourceName).Client()
+}`,
+				"conf.example/redis.default.yaml": "",
+			},
+			absent: []string{"internal/infra/redis/.gitkeep", "internal/model", "internal/repository"},
+		},
+		{
+			name:      "redis multiple instances",
+			resources: []string{"redis:read-replica", "redis", "redis:read_replica"},
+			files: map[string]string{
+				"bootstrap/resource.go": `redisboot.Instances(redis.ReadReplicaResourceName, redis.DefaultResourceName, redis.ReadReplica2ResourceName)`,
+				"internal/infra/redis/client.go": `func ReadReplica2Client() *goredis.Client {
+	return redisx.Named(ReadReplica2ResourceName).Client()
+}`,
+				"conf.example/redis.read-replica.yaml": "",
+				"conf.example/redis.read_replica.yaml": "",
+			},
+		},
+		{
 			name: "user", resources: []string{"mysql:biucards", "redis:biucards", "mysql:archive"},
 			services: []string{"http", "cron"},
 			files: map[string]string{
 				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.BiucardsResourceName, mysql.ArchiveResourceName)`,
 				"conf.example/mysql.archive.yaml": "", "conf.example/redis.biucards.yaml": "",
-				"internal/infra/mysql/db.go":    "func BiucardsMasterDB",
-				"internal/infra/redis/.gitkeep": "",
-				"bootstrap/service.go":          "cronboot.Service", "internal/http/router/http.go": "",
+				"internal/infra/mysql/db.go":     "func BiucardsMasterDB",
+				"internal/infra/redis/client.go": "func BiucardsClient() *goredis.Client",
+				"bootstrap/service.go":           "cronboot.Service", "internal/http/router/http.go": "",
 				"conf.example/cron.yaml": "jobs: []",
 			},
 			sessions: []string{

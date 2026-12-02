@@ -85,6 +85,11 @@ func (p *project) render(dir, baizeDir, version string) error {
 			return renderErr
 		}
 	}
+	if len(p.RedisInstances) != 0 {
+		if renderErr := p.renderTree(dir, "redis"); renderErr != nil {
+			return renderErr
+		}
+	}
 	for _, s := range serviceTypes {
 		if p.Features[s.kind] {
 			if renderErr := p.renderTree(dir, s.kind); renderErr != nil {
