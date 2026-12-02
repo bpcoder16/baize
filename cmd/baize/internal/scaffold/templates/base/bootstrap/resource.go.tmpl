@@ -1,0 +1,14 @@
+package bootstrap
+
+import (
+	baize "github.com/bpcoder16/baize/bootstrap"
+	[[range .ResourceImports]][[printf "%q" .]]
+	[[end]]
+)
+
+func resources() []baize.Resource {
+	[[if .ResourceCalls]]return []baize.Resource{
+		[[range .ResourceCalls]][[.]],
+		[[end]]
+	}[[else]]return nil[[end]]
+}

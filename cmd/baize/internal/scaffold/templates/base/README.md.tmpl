@@ -1,0 +1,41 @@
+# [[.Name]]
+
+Go 模块为 `[[.Name]]`。启动清单在 `bootstrap/`，可以在 resource.go 和 service.go 中直接追加项目自己的声明。
+
+## 本地运行
+
+```sh
+cp -R conf.example conf
+[[if .ResourceKinds]]# 启动前填写 conf/ 下各资源实例的连接配置。
+[[end]]go run .
+```
+
+[[if index .Features "http"]]HTTP 默认监听 127.0.0.1:8888。存活和就绪探针分别为 `/health`、`/ready`。在 `internal/http/router/v1.go` 中登记业务接口，操作的 Swag 注释使用 `@x-module-v1 true`。
+
+```sh
+make openapi
+go run -tags=with_openapi .
+```
+
+带文档的构建提供 `/docs/v1` 和 `/openapi/v1.json`。
+[[end]]
+[[if index .Features "cron"]]在 `internal/cron/registry.go` 登记任务，在 `conf/cron.yaml` 配置调度。
+[[end]]
+[[if index .Features "nats-consumer"]]在 `internal/consumer/registry.go` 登记处理函数，在对应的 `conf/nats-register.<实例>.yaml` 配置订阅。
+[[end]]
+[[if index .Features "realtime"]]在 `internal/realtime/server.go` 接入握手认证并登记消息处理函数。初始工厂拒绝业务连接。各实例的监听地址和路径见 `conf/realtime.<实例>.yaml`。
+[[end]]
+## 测试与部署
+
+```sh
+[[if index .Features "http"]]make openapi
+[[end]]go test ./...
+go test -tags=with_openapi ./...
+make package
+make package-test
+```
+
+部署包目标为 Linux amd64。输出目录为 `output/` 和 `output-test/`，部署时在包内准备 `conf/`。
+[[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。[[else]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[end]]
+[[if index .Features "sqlite"]]SQLite 构建需要启用 CGO 并提供目标平台 C 编译器。跨平台打包时通过 CC 指定 Linux amd64 交叉编译器。
+[[end]]

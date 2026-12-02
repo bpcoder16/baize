@@ -19,7 +19,9 @@ build-test: override tags := with_openapi
 # 目标平台只作用于服务编译和相同条件下的依赖检查。
 export service_goos := $(or $(GOOS),linux)
 export service_goarch := $(or $(GOARCH),amd64)
-target_go = GOOS="$$service_goos" GOARCH="$$service_goarch" GOAMD64=v1 CGO_ENABLED=0 "$$GO"
+SERVICE_CGO_ENABLED ?= 0
+export SERVICE_CGO_ENABLED
+target_go = GOOS="$$service_goos" GOARCH="$$service_goarch" GOAMD64=v1 CGO_ENABLED="$$SERVICE_CGO_ENABLED" "$$GO"
 
 # 已存在的符号链接按物理路径解析，尚未创建的子目录也参与重叠检查。
 check-output:
@@ -57,6 +59,7 @@ check-release:
 # 移入新文件前先更新归属清单，发布中断后仍能识别已写入的文件并重试。
 openapi:
 	@set -eu; export LC_ALL=C; stage=openapi/.baize-openapi.tmp; list=openapi/.baize-openapi.list; \
+	if [ -z "$${OPENAPI_MODULES-}" ] && [ ! -e openapi ]; then exit 0; fi; \
 	mkdir "$$stage" || { echo "Cannot start OpenAPI generation: check $$stage" >&2; exit 1; }; \
 	trap 'rm -rf "$$stage"' EXIT; trap 'exit 1' HUP INT TERM; \
 	old=/dev/null; \

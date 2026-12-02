@@ -1,0 +1,30 @@
+package bootstrap
+
+import (
+	baize "github.com/bpcoder16/baize/bootstrap"
+	[[if index .Features "http"]]
+	"[[.Name]]/internal/http/router"
+	_ "[[.Name]]/openapi"
+	"github.com/bpcoder16/baize/bootstrap/httpboot"
+	"github.com/bpcoder16/pixiu/infra/ginx"
+	[[end]]
+	[[if index .Features "cron"]]
+	"[[.Name]]/internal/cron"
+	"github.com/bpcoder16/baize/bootstrap/cronboot"
+	[[end]]
+	[[if index .Features "nats-consumer"]]
+	"[[.Name]]/internal/consumer"
+	"github.com/bpcoder16/baize/bootstrap/natsboot"
+	[[end]]
+	[[if index .Features "realtime"]]
+	"[[.Name]]/internal/realtime"
+	"github.com/bpcoder16/baize/bootstrap/realtimeboot"
+	[[end]]
+)
+
+func services() []baize.Service {
+	return []baize.Service{
+		[[range .ServiceCalls]][[.]],
+		[[end]]
+	}
+}

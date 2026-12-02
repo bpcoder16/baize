@@ -44,7 +44,7 @@ release_info=$(go version -m output/bin/example)
 test_info=$(go version -m output-test/bin/example)
 [[ "$release_info" != *'-tags=with_openapi'* && "$test_info" == *'-tags=with_openapi'* ]]
 for info in "$release_info" "$test_info"; do
-    [[ "$info" == *'GOOS=linux'* && "$info" == *'GOARCH=amd64'* ]]
+    [[ "$info" == *'GOOS=linux'* && "$info" == *'GOARCH=amd64'* && "$info" == *'CGO_ENABLED=0'* ]]
 done
 [[ -s openapi/v1_docs.go && ! -e output/conf.example && ! -e output-test/conf.example ]]
 
@@ -130,3 +130,7 @@ cmp "$template/control" output/bin/control
 run_make package BINARY_NAME=renamed OUTDIR="$work/clean release"
 [[ -x "clean release/bin/renamed" && ! -e "clean release/bin/example" ]]
 [[ ! -e "clean release/conf.example/retired.yaml" && ! -e "clean release/.baize-package.json" ]]
+
+# SQLite 宿主需要使用目标平台的 C 编译器。
+run_make build-release SERVICE_CGO_ENABLED=1 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" OUTDIR="$work/native"
+[[ "$(go version -m "$work/native/bin/example")" == *'CGO_ENABLED=1'* ]]

@@ -1,0 +1,11 @@
+package bootstrap
+
+import baize "github.com/bpcoder16/baize/bootstrap"
+
+func NewPlan() baize.Plan {
+	return baize.Plan{
+		Resources: resources(),
+		Prepare:   prepareSteps(),
+		Services:  services(),
+	}
+}

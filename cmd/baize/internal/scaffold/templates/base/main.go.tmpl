@@ -1,0 +1,12 @@
+package main
+
+import (
+	"os"
+
+	"[[.Name]]/bootstrap"
+	baize "github.com/bpcoder16/baize/bootstrap"
+)
+
+func main() {
+	os.Exit(baize.RunCLI(bootstrap.NewPlan()))
+}

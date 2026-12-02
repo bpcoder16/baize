@@ -1,0 +1,8 @@
+package consumer
+
+import "github.com/bpcoder16/pixiu/infra/natsx"
+
+var (
+	JetStream = natsx.MustNewJetStreamHandlerRegistry()
+	Core = natsx.MustNewCoreHandlerRegistry()
+)

@@ -1,0 +1,13 @@
+package handler
+
+import (
+	"[[.Name]]/errorcode"
+	"github.com/gin-gonic/gin"
+)
+
+// paramsValidator 在绑定失败时写入响应，调用方收到错误后应立即返回。
+func paramsValidator(c *gin.Context, dst any) error {
+	err := c.ShouldBindJSON(dst)
+	if err != nil { returnErrJson(c, errorcode.ErrParams) }
+	return err
+}

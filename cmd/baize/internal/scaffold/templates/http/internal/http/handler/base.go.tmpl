@@ -1,0 +1,21 @@
+package handler
+
+import (
+	"net/http"
+	"[[.Name]]/errorcode"
+	"github.com/gin-gonic/gin"
+)
+
+type Response struct {
+	Code int `json:"code"`
+	Msg string `json:"msg"`
+	Data any `json:"data,omitempty"`
+}
+
+func returnSuccessJson(c *gin.Context, data any) {
+	c.JSON(http.StatusOK, Response{Code: errorcode.Success, Msg: errorcode.CodeMsg(errorcode.Success), Data: data})
+}
+
+func returnErrJson(c *gin.Context, code int) {
+	c.JSON(http.StatusOK, Response{Code: code, Msg: errorcode.CodeMsg(code)})
+}

@@ -1,0 +1,25 @@
+package realtime
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/bpcoder16/baize/service/realtime"
+)
+
+func NewServer() (*realtime.Server, error) {
+	return realtime.NewServer(realtime.Config{
+		Authenticate: authenticate,
+		RegisterHandlers: registerHandlers,
+	})
+}
+
+// 接入业务身份校验后返回已验证的用户信息。
+func authenticate(context.Context, *http.Request) (realtime.ClientInfo, error) {
+	return realtime.ClientInfo{}, errors.New("尚未配置 Realtime 握手认证")
+}
+
+func registerHandlers(r *realtime.Router) error {
+	return nil
+}

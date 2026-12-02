@@ -1,0 +1,125 @@
+package scaffold
+
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"go/format"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"text/template"
+
+	"golang.org/x/mod/modfile"
+)
+
+//go:embed templates
+var templates embed.FS
+
+func writeFile(dir, name string, data []byte) error {
+	dest := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(dest, data, 0644)
+}
+
+func (p *project) render(dir, baizeDir, version string) error {
+	// 从目标版本的模块读取示例配置和 Go 指令，保持配置键与依赖一致。
+	mod, err := os.ReadFile(filepath.Join(baizeDir, "go.mod"))
+	if err != nil {
+		return err
+	}
+	bm, err := modfile.ParseLax("go.mod", mod, nil)
+	if err != nil {
+		return err
+	}
+	if bm.Go == nil {
+		return fmt.Errorf("Baize go.mod 缺少 Go 版本")
+	}
+	gomod := fmt.Sprintf("module %s\n\ngo %s\n\nrequire %s %s\n", p.Name, bm.Go.Version, baizeModule, version)
+	if writeErr := writeFile(dir, "go.mod", []byte(gomod)); writeErr != nil {
+		return writeErr
+	}
+	for _, file := range append([]configFile{{sample: "app", name: "app"}}, p.configs...) {
+		data, configErr := os.ReadFile(filepath.Join(baizeDir, "conf.example", file.sample+".yaml"))
+		if configErr != nil {
+			return configErr
+		}
+		content := string(data)
+		switch file.sample {
+		case "app":
+			content, configErr = replaceSetting(content, `appName: "example"`, "appName: "+strconv.Quote(p.Name))
+		case "realtime.app":
+			content, configErr = replaceSetting(content, "127.0.0.1:8889", fmt.Sprintf("127.0.0.1:%d", file.port))
+			if configErr == nil {
+				content, configErr = replaceSetting(content, `"/ws/app"`, strconv.Quote("/ws/"+strings.TrimPrefix(file.name, "realtime.")))
+			}
+		}
+		if configErr != nil {
+			return fmt.Errorf("%s.yaml: %w", file.sample, configErr)
+		}
+		if writeErr := writeFile(dir, "conf.example/"+file.name+".yaml", []byte(content)); writeErr != nil {
+			return writeErr
+		}
+	}
+	for _, name := range p.dirs {
+		if writeErr := writeFile(dir, name+"/.gitkeep", nil); writeErr != nil {
+			return writeErr
+		}
+	}
+	if renderErr := p.renderTree(dir, "base"); renderErr != nil {
+		return renderErr
+	}
+	for _, s := range serviceTypes {
+		if p.Features[s.kind] {
+			if renderErr := p.renderTree(dir, s.kind); renderErr != nil {
+				return renderErr
+			}
+		}
+	}
+	return nil
+}
+
+func replaceSetting(content, from, to string) (string, error) {
+	if strings.Count(content, from) != 1 {
+		return "", fmt.Errorf("示例配置需要唯一的 %q", from)
+	}
+	return strings.Replace(content, from, to, 1), nil
+}
+
+func (p *project) renderTree(dir, group string) error {
+	root := path.Join("templates", group)
+	return fs.WalkDir(templates, root, func(src string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		data, err := templates.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		t, err := template.New(src).Delims("[[", "]]").Parse(string(data))
+		if err != nil {
+			return err
+		}
+		var out bytes.Buffer
+		if executeErr := t.Execute(&out, p); executeErr != nil {
+			return executeErr
+		}
+		dest := strings.TrimSuffix(strings.TrimPrefix(src, root+"/"), ".tmpl")
+		if dest == "gitignore" {
+			dest = ".gitignore"
+		}
+		data = out.Bytes()
+		if strings.HasSuffix(dest, ".go") {
+			data, err = format.Source(data)
+			if err != nil {
+				return fmt.Errorf("格式化 %s: %w", dest, err)
+			}
+		}
+		return writeFile(dir, dest, data)
+	})
+}

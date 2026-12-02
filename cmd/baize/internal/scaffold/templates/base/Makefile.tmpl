@@ -1,0 +1,9 @@
+GO ?= go
+BINARY_NAME ?= [[.Name]]
+OPENAPI_MODULES ?= [[if index .Features "http"]]v1[[end]]
+[[if index .Features "sqlite"]]SERVICE_CGO_ENABLED ?= 1
+[[end]]
+BAIZE_TEMPLATE ?= $(shell "$(GO)" list -f '{{.Dir}}/build/service' github.com/bpcoder16/baize)
+empty :=
+space := $(empty) $(empty)
+include $(subst $(space),\$(space),$(BAIZE_TEMPLATE))/service.mk

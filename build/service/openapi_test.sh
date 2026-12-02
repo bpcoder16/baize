@@ -112,3 +112,7 @@ mv openapi/.baize-openapi.list invalid-list
 printf '{"Mode":"openapi","Files":[]}\n' > openapi/.baize-openapi.json
 if docs OPENAPI_MODULES=; then exit 1; fi
 [[ -f openapi/.baize-openapi.json && ! -e openapi/.baize-openapi.list ]]
+
+# 无 HTTP 的宿主没有 openapi/，测试构建也应能使用共享模板。
+mkdir "$work/worker"
+(cd "$work/worker" && make -f "$template/Makefile" BAIZE_TEMPLATE="$template" OPENAPI_MODULES= openapi && test ! -e openapi)

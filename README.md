@@ -30,6 +30,39 @@ Pixiu 提供数据库连接、WebSocket、NATS 等基础组件。Baize 在这些
 
 ## 快速开始
 
+### 用脚手架创建服务
+
+发布包含 `cmd/baize` 的标签后，以下命令可用于安装和更新 CLI。将 `@latest` 换成具体标签可复现同一模板。
+
+```sh
+go install github.com/bpcoder16/baize/cmd/baize@latest
+baize version
+baize new order-service
+cd order-service
+cp -R conf.example conf
+go run .
+```
+
+项目名同时用作目录名和 Go 模块名。默认生成一个 Gin HTTP 服务，可通过 `/health` 和 `/ready` 检查启动状态。生成的 Makefile 复用 Baize 打包规则。运行 `make openapi` 后用 `go run -tags=with_openapi .` 启动，即可打开 `/docs/v1`。
+
+```sh
+# HTTP 服务，连接同名的 MySQL 和 Redis
+baize new --resource mysql:biucards --resource redis:biucards --service http user-service
+
+# 一个进程提供 HTTP 服务和定时任务，两个库在同一个 MySQL 资源步骤中登记
+baize new --resource mysql:orders --resource mysql:archive --service http --service cron shop
+
+# 独立 NATS 消费进程
+baize new --resource nats:events --service nats-consumer:events event-worker
+```
+
+- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、SQLite、Redis、NATS、ClickHouse、Elasticsearch 7/8/9 和阿里云 OSS、STS、ES 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
+- `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
+- `internal/` 下预留业务分层，空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
+- CLI 只创建新目录。生成工程的 `go.mod` 使用与当前 CLI 相同的 Baize 模块版本，并运行 `go mod tidy`。已有工程通过自己的 `go.mod` 升级。创建项目所用的 CLI 需通过带版本或提交后缀的 `go install` 安装，例如上面的 `@latest`。
+
+### 手动创建 HTTP 服务
+
 下面用 Go 1.27.3 或更高版本启动一个返回 `hello` 的 HTTP 服务，无需数据库或云账号。示例固定使用 `v0.1.4`。接入本页的 HTTP 认证功能时，请选用包含 `httpauth` 的后续标签或提交。
 
 **1. 创建项目并复制监听配置。** 在终端执行以下命令。模板来自安装的模块，默认监听 `127.0.0.1:8888`。
