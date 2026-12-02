@@ -119,10 +119,6 @@ func newProject(o Options) (*project, error) {
 		Features: make(map[string]bool),
 		dirs: []string{
 			"internal/constant",
-			"internal/model/entity",
-			"internal/model/request",
-			"internal/model/response",
-			"internal/repository",
 			"internal/service",
 		},
 	}
@@ -132,6 +128,18 @@ func newProject(o Options) (*project, error) {
 	}
 	if err = p.selectServices(o.Services, resources); err != nil {
 		return nil, err
+	}
+	if p.Features["mysql"] || p.Features["postgresql"] || p.Features["sqlite"] || p.Features["clickhouse"] {
+		p.dirs = append(p.dirs,
+			"internal/model/entity",
+			"internal/repository",
+		)
+	}
+	if p.Features["http"] {
+		p.dirs = append(p.dirs,
+			"internal/model/request",
+			"internal/model/response",
+		)
 	}
 	if p.Features["nats"] {
 		p.dirs = append(p.dirs, "internal/nats/publisher")

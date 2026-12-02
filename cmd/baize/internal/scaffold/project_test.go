@@ -23,18 +23,25 @@ func TestProject(t *testing.T) {
 				"bootstrap/resource.go": "return nil",
 				"conf.example/app.yaml": `appName: "shop"`,
 			},
-			absent: []string{"internal/infra", "internal/nats", "internal/http", "openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml"},
+			absent: []string{
+				"internal/infra", "internal/nats", "internal/http",
+				"internal/model", "internal/repository",
+				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
+			},
 		},
 		{
 			name:     "http only",
 			services: []string{"http"},
 			files: map[string]string{
-				"bootstrap/service.go":   `"shop/internal/http/router"`,
-				"openapi/v1.go":          "@title shop",
-				"Makefile":               "OPENAPI_MODULES ?= v1",
-				"conf.example/gin.yaml":  "",
-				"conf.example/http.yaml": "",
+				"bootstrap/service.go":             `"shop/internal/http/router"`,
+				"openapi/v1.go":                    "@title shop",
+				"Makefile":                         "OPENAPI_MODULES ?= v1",
+				"conf.example/gin.yaml":            "",
+				"conf.example/http.yaml":           "",
+				"internal/model/request/.gitkeep":  "",
+				"internal/model/response/.gitkeep": "",
 			},
+			absent: []string{"internal/model/entity", "internal/repository"},
 		},
 		{
 			name:      "mysql only",
@@ -44,9 +51,12 @@ func TestProject(t *testing.T) {
 				"bootstrap/service.go":            "return nil",
 				"internal/infra/mysql/db.go":      `const DefaultResourceName = "default"`,
 				"conf.example/mysql.default.yaml": "",
+				"internal/model/entity/.gitkeep":  "",
+				"internal/repository/.gitkeep":    "",
 			},
 			absent: []string{
 				"internal/infra/redis", "internal/infra/mysql/.gitkeep",
+				"internal/model/request", "internal/model/response",
 				"internal/http", "openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
 			},
 		},
@@ -84,7 +94,10 @@ func TestProject(t *testing.T) {
 				"internal/nats/publisher/.gitkeep": "",
 				"conf.example/nats.default.yaml":   "",
 			},
-			absent: []string{"internal/nats/router", "internal/nats/consumer", "conf.example/nats-register.default.yaml"},
+			absent: []string{
+				"internal/nats/router", "internal/nats/consumer", "conf.example/nats-register.default.yaml",
+				"internal/model", "internal/repository",
+			},
 		},
 		{
 			name:      "worker",
@@ -141,6 +154,26 @@ func TestProject(t *testing.T) {
 			placeholder, err := os.ReadFile(filepath.Join(dir, "internal/service/.gitkeep"))
 			if err != nil || len(placeholder) != 0 {
 				t.Fatalf("expected an empty internal/service/.gitkeep, got %q (%v)", placeholder, err)
+			}
+		})
+	}
+}
+
+func TestGORMResourceDirectories(t *testing.T) {
+	for _, resource := range []string{"postgresql", "sqlite", "clickhouse"} {
+		t.Run(resource, func(t *testing.T) {
+			p, err := newProject(Options{Name: "shop", Resources: []string{resource}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := p.render(dir, "../../../..", "v0.2.15"); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{"internal/model/entity/.gitkeep", "internal/repository/.gitkeep"} {
+				if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+					t.Errorf("%s: %v", file, err)
+				}
 			}
 		})
 	}
