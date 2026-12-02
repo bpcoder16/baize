@@ -92,16 +92,18 @@ type configFile struct {
 
 // project 汇总校验后的项目选项和生成文件所需的数据。
 type project struct {
-	Options                         // 项目名和传入的组件选项。
-	dirs            []string        // 需要写入 .gitkeep 的预留目录。
-	ResourceKinds   []string        // 去重后的资源类型，保留首次出现的顺序。
-	Features        map[string]bool // 已选的资源和服务类型，用于按需生成代码和文件。
-	ResourceImports []string        // 资源装配需要导入的 Go 包路径。
-	ResourceCalls   []string        // 写入启动清单的资源构造调用。
-	MySQLInstances  []mysqlInstance // 生成 MySQL 实例常量和主从库访问函数。
-	ServiceNames    []string        // 服务在启动清单中的名称，命名服务带实例名。
-	ServiceCalls    []string        // 写入启动清单的服务构造调用。
-	configs         []configFile    // 按选择生成的组件配置。
+	Options                             // 项目名和传入的组件选项。
+	dirs             []string           // 需要写入 .gitkeep 的预留目录。
+	ResourceKinds    []string           // 去重后的资源类型，保留首次出现的顺序。
+	Features         map[string]bool    // 已选的资源和服务类型，用于按需生成代码和文件。
+	ResourceImports  []string           // 资源装配需要导入的 Go 包路径。
+	ResourceCalls    []string           // 写入启动清单的资源构造调用。
+	MySQLInstances   []databaseInstance // 生成 MySQL 实例常量和主从库访问函数。
+	SessionInstances []sessionInstance  // 生成仓储层的 GORM 会话入口。
+	SessionDrivers   []string           // 仓储会话直接使用的 Pixiu 客户端类型。
+	ServiceNames     []string           // 服务在启动清单中的名称，命名服务带实例名。
+	ServiceCalls     []string           // 写入启动清单的服务构造调用。
+	configs          []configFile       // 按选择生成的组件配置。
 }
 
 var namePart = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -129,11 +131,8 @@ func newProject(o Options) (*project, error) {
 	if err = p.selectServices(o.Services, resources); err != nil {
 		return nil, err
 	}
-	if p.Features["mysql"] || p.Features["postgresql"] || p.Features["sqlite"] || p.Features["clickhouse"] {
-		p.dirs = append(p.dirs,
-			"internal/model/entity",
-			"internal/repository",
-		)
+	if len(p.SessionInstances) != 0 {
+		p.dirs = append(p.dirs, "internal/model/entity")
 	}
 	if p.Features["http"] {
 		p.dirs = append(p.dirs,
@@ -225,6 +224,7 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		}
 		p.ResourceCalls = append(p.ResourceCalls, call)
 	}
+	p.selectSessions(groups)
 	return resources, nil
 }
 

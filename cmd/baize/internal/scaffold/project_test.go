@@ -13,6 +13,7 @@ func TestProject(t *testing.T) {
 		resources, services []string
 		files               map[string]string
 		absent              []string
+		sessions            []string
 	}{
 		{
 			name: "default",
@@ -52,11 +53,14 @@ func TestProject(t *testing.T) {
 				"internal/infra/mysql/db.go":      `const DefaultResourceName = "default"`,
 				"conf.example/mysql.default.yaml": "",
 				"internal/model/entity/.gitkeep":  "",
-				"internal/repository/.gitkeep":    "",
+			},
+			sessions: []string{
+				"func DefaultSessions() *gormx.Sessions",
+				"gormx.NewSessions(mysql.DefaultMasterDB, mysql.DefaultSlaveDB)",
 			},
 			absent: []string{
 				"internal/infra/redis", "internal/infra/mysql/.gitkeep",
-				"internal/model/request", "internal/model/response",
+				"internal/model/request", "internal/model/response", "internal/repository/.gitkeep",
 				"internal/http", "openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
 			},
 		},
@@ -70,6 +74,12 @@ func TestProject(t *testing.T) {
 				"internal/infra/redis/.gitkeep": "",
 				"bootstrap/service.go":          "cronboot.Service", "internal/http/router/http.go": "",
 				"conf.example/cron.yaml": "jobs: []",
+			},
+			sessions: []string{
+				"func BiucardsSessions() *gormx.Sessions",
+				"gormx.NewSessions(mysql.BiucardsMasterDB, mysql.BiucardsSlaveDB)",
+				"func ArchiveSessions() *gormx.Sessions",
+				"gormx.NewSessions(mysql.ArchiveMasterDB, mysql.ArchiveSlaveDB)",
 			},
 		},
 		{
@@ -85,6 +95,33 @@ func TestProject(t *testing.T) {
 			files: map[string]string{
 				"bootstrap/resource.go":      `mysqlboot.Instances(mysql.Default2ResourceName, mysql.DefaultResourceName, mysql.ReadReplicaResourceName, mysql.ReadReplica2ResourceName, mysql.Instance42ResourceName, mysql.InstanceResourceName)`,
 				"internal/infra/mysql/db.go": `mysqlx.Named(ReadReplica2ResourceName).SlaveDB(ctx)`,
+			},
+			sessions: []string{
+				"func Default2Sessions() *gormx.Sessions",
+				"func ReadReplica2Sessions() *gormx.Sessions",
+				"gormx.NewSessions(mysql.ReadReplica2MasterDB, mysql.ReadReplica2SlaveDB)",
+			},
+		},
+		{
+			name: "mixed GORM resources",
+			resources: []string{
+				"postgresql:archive", "mysql:archive", "sqlite:archive",
+				"clickhouse:archive", "postgresql:audit", "mysql:postgreSQL-archive",
+			},
+			sessions: []string{
+				"func ArchiveSessions() *gormx.Sessions",
+				"func PostgreSQLArchiveSessions() *gormx.Sessions",
+				"gormx.NewSessions(mysql.PostgreSQLArchiveMasterDB, mysql.PostgreSQLArchiveSlaveDB)",
+				"func PostgreSQLArchive2Sessions() *gormx.Sessions",
+				`postgresqlx.Named("archive").MasterDB(ctx)`,
+				`postgresqlx.Named("archive").SlaveDB(ctx)`,
+				"func SQLiteArchiveSessions() *gormx.Sessions",
+				`sqlitex.Named("archive").DB(ctx)`,
+				"func ClickHouseArchiveSessions() *gormx.Sessions",
+				`clickhousex.Named("archive").MasterDB(ctx)`,
+				`clickhousex.Named("archive").SlaveDB(ctx)`,
+				"func AuditSessions() *gormx.Sessions",
+				`postgresqlx.Named("audit").MasterDB(ctx)`,
 			},
 		},
 		{
@@ -146,6 +183,18 @@ func TestProject(t *testing.T) {
 					t.Errorf("%s missing %q: %v", path, want, err)
 				}
 			}
+			if len(tc.sessions) != 0 {
+				const file = "internal/repository/sessions.go"
+				b, err := os.ReadFile(filepath.Join(dir, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range tc.sessions {
+					if !strings.Contains(string(b), want) {
+						t.Errorf("%s missing %q", file, want)
+					}
+				}
+			}
 			for _, path := range tc.absent {
 				if _, err := os.Stat(filepath.Join(dir, path)); !os.IsNotExist(err) {
 					t.Errorf("unexpected %s (%v)", path, err)
@@ -170,7 +219,7 @@ func TestGORMResourceDirectories(t *testing.T) {
 			if err := p.render(dir, "../../../..", "v0.2.15"); err != nil {
 				t.Fatal(err)
 			}
-			for _, file := range []string{"internal/model/entity/.gitkeep", "internal/repository/.gitkeep"} {
+			for _, file := range []string{"internal/model/entity/.gitkeep", "internal/repository/sessions.go"} {
 				if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
 					t.Errorf("%s: %v", file, err)
 				}
