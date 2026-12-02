@@ -1,0 +1,22 @@
+package mysql
+
+import (
+	"context"
+
+	"github.com/bpcoder16/pixiu/infra/mysqlx"
+	"gorm.io/gorm"
+)
+[[range .MySQLInstances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] MySQL 实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.Prefix]]MasterDB 返回绑定当前上下文的 [[.Name]] 主库会话。
+func [[.Prefix]]MasterDB(ctx context.Context) *gorm.DB {
+	return mysqlx.Named([[.Prefix]]ResourceName).MasterDB(ctx)
+}
+
+// [[.Prefix]]SlaveDB 返回绑定当前上下文的 [[.Name]] 从库会话。未配置从库时使用主库。
+func [[.Prefix]]SlaveDB(ctx context.Context) *gorm.DB {
+	return mysqlx.Named([[.Prefix]]ResourceName).SlaveDB(ctx)
+}
+[[end]]

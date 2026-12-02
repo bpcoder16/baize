@@ -74,6 +74,11 @@ func (p *project) render(dir, baizeDir, version string) error {
 	if renderErr := p.renderTree(dir, "base"); renderErr != nil {
 		return renderErr
 	}
+	if len(p.MySQLInstances) != 0 {
+		if renderErr := p.renderTree(dir, "mysql"); renderErr != nil {
+			return renderErr
+		}
+	}
 	for _, s := range serviceTypes {
 		if p.Features[s.kind] {
 			if renderErr := p.renderTree(dir, s.kind); renderErr != nil {

@@ -1,7 +1,9 @@
 package bootstrap
 
 import (
-	baize "github.com/bpcoder16/baize/bootstrap"
+	[[if .MySQLInstances]]"[[.Name]]/internal/infra/mysql"
+
+	[[end]]baize "github.com/bpcoder16/baize/bootstrap"
 	[[range .ResourceImports]][[printf "%q" .]]
 	[[end]]
 )

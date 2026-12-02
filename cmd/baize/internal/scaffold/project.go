@@ -98,6 +98,7 @@ type project struct {
 	Features        map[string]bool // 已选的资源和服务类型，用于按需生成代码和文件。
 	ResourceImports []string        // 资源装配需要导入的 Go 包路径。
 	ResourceCalls   []string        // 写入启动清单的资源构造调用。
+	MySQLInstances  []mysqlInstance // 生成 MySQL 实例常量和主从库访问函数。
 	ServiceNames    []string        // 服务在启动清单中的名称，命名服务带实例名。
 	ServiceCalls    []string        // 写入启动清单的服务构造调用。
 	configs         []configFile    // 按选择生成的组件配置。
@@ -175,7 +176,7 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 			variants = append(variants, instanceGroup{spec: r})
 		}
 		last := &variants[len(variants)-1]
-		last.names = append(last.names, strconv.Quote(name))
+		last.names = append(last.names, name)
 		groups[r.kind] = variants
 		if !slices.Contains(p.ResourceKinds, r.kind) {
 			p.ResourceKinds = append(p.ResourceKinds, r.kind)
@@ -183,7 +184,7 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		p.Features[r.kind] = true
 		p.configs = append(p.configs, configFile{sample: r.sample, name: file})
 		dir := "internal/infra/" + r.kind
-		if !slices.Contains(p.dirs, dir) {
+		if r.kind != "mysql" && !slices.Contains(p.dirs, dir) {
 			p.dirs = append(p.dirs, dir)
 		}
 	}
@@ -199,7 +200,15 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 			if kind == "elasticsearch" {
 				fn = "Named"
 			}
-			calls = append(calls, path.Base(boot)+"."+fn+"("+strings.Join(group.names, ", ")+")")
+			var args []string
+			if kind == "mysql" {
+				args = p.mysqlArguments(group.names)
+			} else {
+				for _, name := range group.names {
+					args = append(args, strconv.Quote(name))
+				}
+			}
+			calls = append(calls, path.Base(boot)+"."+fn+"("+strings.Join(args, ", ")+")")
 		}
 		call := calls[0]
 		if kind == "elasticsearch" {

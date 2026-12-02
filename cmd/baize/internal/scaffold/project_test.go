@@ -31,20 +31,37 @@ func TestProject(t *testing.T) {
 			name:      "mysql only",
 			resources: []string{"mysql"},
 			files: map[string]string{
-				"internal/infra/mysql/.gitkeep": "",
+				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.DefaultResourceName)`,
+				"internal/infra/mysql/db.go":      `const DefaultResourceName = "default"`,
+				"conf.example/mysql.default.yaml": "",
 			},
-			absent: []string{"internal/infra/redis"},
+			absent: []string{"internal/infra/redis", "internal/infra/mysql/.gitkeep"},
 		},
 		{
 			name: "user", resources: []string{"mysql:biucards", "redis:biucards", "mysql:archive"},
 			services: []string{"http", "cron"},
 			files: map[string]string{
-				"bootstrap/resource.go":           `mysqlboot.Instances("biucards", "archive")`,
+				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.BiucardsResourceName, mysql.ArchiveResourceName)`,
 				"conf.example/mysql.archive.yaml": "", "conf.example/redis.biucards.yaml": "",
-				"internal/infra/mysql/.gitkeep": "",
+				"internal/infra/mysql/db.go":    "func BiucardsMasterDB",
 				"internal/infra/redis/.gitkeep": "",
 				"bootstrap/service.go":          "cronboot.Service", "internal/http/router/http.go": "",
 				"conf.example/cron.yaml": "jobs: []",
+			},
+		},
+		{
+			name: "mysql identifiers",
+			resources: []string{
+				"mysql:_default",
+				"mysql",
+				"mysql:read-replica",
+				"mysql:read_replica",
+				"mysql:42",
+				"mysql:_",
+			},
+			files: map[string]string{
+				"bootstrap/resource.go":      `mysqlboot.Instances(mysql.Default2ResourceName, mysql.DefaultResourceName, mysql.ReadReplicaResourceName, mysql.ReadReplica2ResourceName, mysql.Instance42ResourceName, mysql.InstanceResourceName)`,
+				"internal/infra/mysql/db.go": `mysqlx.Named(ReadReplica2ResourceName).SlaveDB(ctx)`,
 			},
 		},
 		{
