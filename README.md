@@ -66,7 +66,7 @@ baize new --resource nats:events --service nats-consumer:events event-worker
 - 选择 MySQL 或 PostgreSQL 时生成相应的 `internal/infra/<类型>/db.go`，并生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个数据库实例提供带类型前缀的会话入口，例如 `mysql:orders` 对应 `repository.MySQLOrdersSessions()`，默认 PostgreSQL 实例对应 `repository.PostgreSQLDefaultSessions()`。选择 HTTP 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
 - 选择 Redis 时生成 `internal/infra/redis/client.go`，启动清单引用该包中的资源名常量。默认实例通过 `redis.DefaultClient()` 访问，命名实例如 `redis:cache` 通过 `redis.CacheClient()` 访问。
 - 选择 NATS 时生成 `internal/infra/nats/client.go`。默认实例通过 `nats.DefaultClient()` 访问，命名实例如 `nats:events` 通过 `nats.EventsClient()` 访问。启动清单和消费服务引用该包中的资源名常量。
-- 选择 Elasticsearch 时生成 `internal/infra/elasticsearch/client.go`，默认实例通过 `elasticsearch.V7DefaultClient()`、`elasticsearch.V8DefaultClient()` 或 `elasticsearch.V9DefaultClient()` 访问。启动清单按主版本合并登记。跨版本同名时，注册名和配置文件名会带版本前缀，例如 v7 和 v8 的 `default` 分别使用 `elasticsearch.v7-default.yaml` 和 `elasticsearch.v8-default.yaml`。
+- 选择 Elasticsearch 时生成 `internal/infra/elasticsearch/client.go`，默认实例通过 `elasticsearch.V7DefaultClient()`、`elasticsearch.V8DefaultClient()` 或 `elasticsearch.V9DefaultClient()` 访问。启动清单按主版本合并登记。注册名固定为 `<版本>-<实例名>`，配置文件固定为 `elasticsearch.<版本>-<实例名>.yaml`，例如 `elasticsearch-v7:default` 使用 `elasticsearch.v7-default.yaml`。
 - CLI 只创建新目录。生成工程的 `go.mod` 使用与当前 CLI 相同的 Baize 模块版本，并运行 `go mod tidy`。已有工程通过自己的 `go.mod` 升级。创建项目所用的 CLI 需通过带版本或提交后缀的 `go install` 安装，例如上面的 `@latest`。
 
 ### 手动创建 HTTP 服务

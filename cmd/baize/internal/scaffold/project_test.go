@@ -219,13 +219,13 @@ func TestProject(t *testing.T) {
 				"elasticsearch-v9:search", "elasticsearch-v7:v7-default",
 			},
 			files: map[string]string{
-				"bootstrap/resource.go":                       `elasticsearchboot.Instances(v7.Named(elasticsearch.V7DefaultResourceName, elasticsearch.V7Default1ResourceName, elasticsearch.V7V7DefaultResourceName), v8.Named(elasticsearch.V8DefaultResourceName), v9.Named(elasticsearch.V9SearchResourceName))`,
-				"internal/infra/elasticsearch/client.go":      `const V7DefaultResourceName = "v7-default2"`,
-				"conf.example/elasticsearch.v7-default2.yaml": "",
-				"conf.example/elasticsearch.v8-default.yaml":  "",
-				"conf.example/elasticsearch.v7-default.yaml":  "",
-				"conf.example/elasticsearch.default1.yaml":    "",
-				"conf.example/elasticsearch.search.yaml":      "",
+				"bootstrap/resource.go":                         `elasticsearchboot.Instances(v7.Named(elasticsearch.V7DefaultResourceName, elasticsearch.V7Default1ResourceName, elasticsearch.V7V7DefaultResourceName), v8.Named(elasticsearch.V8DefaultResourceName), v9.Named(elasticsearch.V9SearchResourceName))`,
+				"internal/infra/elasticsearch/client.go":        `const V7DefaultResourceName = "v7-default"`,
+				"conf.example/elasticsearch.v7-v7-default.yaml": "",
+				"conf.example/elasticsearch.v8-default.yaml":    "",
+				"conf.example/elasticsearch.v7-default.yaml":    "",
+				"conf.example/elasticsearch.v7-default1.yaml":   "",
+				"conf.example/elasticsearch.v9-search.yaml":     "",
 			},
 			absent: []string{"conf.example/elasticsearch.default.yaml", "internal/infra/elasticsearch/.gitkeep"},
 		},
@@ -284,14 +284,17 @@ func TestElasticsearchDefaultClient(t *testing.T) {
 			}
 			prefix := strings.ToUpper(version) + "Default"
 			for file, want := range map[string]string{
-				"bootstrap/resource.go":                   "elasticsearchboot.Instances(" + version + ".Named(elasticsearch." + prefix + "ResourceName))",
-				"conf.example/elasticsearch.default.yaml": "",
-				"internal/infra/elasticsearch/client.go":  "func " + prefix + "Client() *elasticsearchx.Client {\n\treturn elasticsearchx.Named(" + prefix + "ResourceName)\n}",
+				"bootstrap/resource.go":                                   "elasticsearchboot.Instances(" + version + ".Named(elasticsearch." + prefix + "ResourceName))",
+				"conf.example/elasticsearch." + version + "-default.yaml": "",
+				"internal/infra/elasticsearch/client.go":                  "func " + prefix + "Client() *elasticsearchx.Client {\n\treturn elasticsearchx.Named(" + prefix + "ResourceName)\n}",
 			} {
 				data, err := os.ReadFile(filepath.Join(dir, file))
 				if err != nil || !strings.Contains(string(data), want) {
 					t.Errorf("%s missing %q: %v", file, want, err)
 				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "conf.example/elasticsearch.default.yaml")); !os.IsNotExist(err) {
+				t.Errorf("unexpected unversioned Elasticsearch config (%v)", err)
 			}
 		})
 	}

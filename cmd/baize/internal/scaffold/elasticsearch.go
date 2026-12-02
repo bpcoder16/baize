@@ -2,19 +2,10 @@ package scaffold
 
 import (
 	"path"
-	"strconv"
 	"strings"
 )
 
 func (p *project) addElasticsearch(groups []instanceGroup) {
-	// 各主版本共用注册表和配置文件前缀。先保留所有原名，再为跨版本同名实例分配注册名。
-	namesInUse := make(map[string]int)
-	for _, group := range groups {
-		for _, name := range group.names {
-			namesInUse[strings.ToLower(name)]++
-		}
-	}
-
 	p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/elasticsearchboot")
 	calls := make([]string, 0, len(groups))
 	for _, group := range groups {
@@ -23,14 +14,8 @@ func (p *project) addElasticsearch(groups []instanceGroup) {
 		instances := namedInstances(group.names)
 		for i := range instances {
 			instance := &instances[i]
-			if namesInUse[strings.ToLower(instance.Name)] > 1 {
-				base := version + "-" + instance.Name
-				instance.Name = base
-				for suffix := 2; namesInUse[strings.ToLower(instance.Name)] != 0; suffix++ {
-					instance.Name = base + strconv.Itoa(suffix)
-				}
-				namesInUse[strings.ToLower(instance.Name)] = 1
-			}
+			// 固定注册名和配置文件名，使它们在单版本与混合版本项目中一致。
+			instance.Name = version + "-" + instance.Name
 			instance.Prefix = versionPrefix + instance.Prefix
 			p.configs = append(p.configs, configFile{sample: group.spec.sample, name: "elasticsearch." + instance.Name})
 		}
