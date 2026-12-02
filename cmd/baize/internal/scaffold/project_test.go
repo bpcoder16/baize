@@ -59,12 +59,13 @@ func services() []baize.Service {
 				"conf.example/http.yaml":           "",
 				"internal/model/request/.gitkeep":  "",
 				"internal/model/response/.gitkeep": "",
+				"internal/http/errorcode/error.go": "package errorcode",
 				"internal/http/handler/base.go":    "func returnSuccessJsonWithMessage(ctx *gin.Context, data any, msg string)",
 				"internal/http/handler/base_params_validator.go": `if err = ctx.ShouldBind(paramsPtr); err != nil {
 		returnErrJson(ctx, errorcode.ErrParams, err.Error())
 	}`,
 			},
-			absent: []string{"internal/model/entity", "internal/repository"},
+			absent: []string{"errorcode", "internal/model/entity", "internal/repository"},
 		},
 		{
 			name:      "mysql only",
