@@ -1,0 +1,12 @@
+package aliyunossx
+
+import "github.com/bpcoder16/pixiu/infra/aliyun/ossx"
+[[range .AliyunOSSInstances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] OSS 实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.ClientName]] 返回共享的 [[.Name]] OSS 客户端。
+func [[.ClientName]]() *ossx.Client {
+	return ossx.Named([[.Prefix]]ResourceName)
+}
+[[end]]

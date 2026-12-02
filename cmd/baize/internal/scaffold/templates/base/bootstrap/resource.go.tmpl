@@ -5,7 +5,8 @@ import (
 	[[end]][[if .RedisInstances]]"[[.Name]]/internal/infra/redis"
 	[[end]][[if .NATSInstances]]"[[.Name]]/internal/infra/nats"
 	[[end]][[if .ElasticsearchInstances]]"[[.Name]]/internal/infra/elasticsearch"
-	[[end]][[if or .Databases .RedisInstances .NATSInstances .ElasticsearchInstances]]
+	[[end]][[if .AliyunOSSInstances]]"[[.Name]]/internal/infra/aliyunossx"
+	[[end]][[if or .Databases .RedisInstances .NATSInstances .ElasticsearchInstances .AliyunOSSInstances]]
 	[[end]]baize "github.com/bpcoder16/baize/bootstrap"
 	[[range .ResourceImports]][[printf "%q" .]]
 	[[end]]

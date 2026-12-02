@@ -85,7 +85,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 			return renderErr
 		}
 	}
-	for _, kind := range []string{"redis", "nats", "elasticsearch"} {
+	for _, kind := range []string{"redis", "nats", "elasticsearch", "aliyunossx"} {
 		if p.Features[kind] {
 			if renderErr := p.renderTree(dir, kind); renderErr != nil {
 				return renderErr

@@ -104,19 +104,44 @@ func TestProject(t *testing.T) {
 			},
 		},
 		{
-			name: "user", resources: []string{"mysql:biucards", "redis:biucards", "mysql:archive"},
+			name:      "OSS default instance",
+			resources: []string{"aliyunossx"},
+			files: map[string]string{
+				"bootstrap/resource.go": `aliyunossboot.Instances(aliyunossx.DefaultResourceName)`,
+				"internal/infra/aliyunossx/client.go": `func DefaultClient() *ossx.Client {
+	return ossx.Named(DefaultResourceName)
+}`,
+				"conf.example/aliyunossx.default.yaml": "",
+			},
+			absent: []string{"internal/model", "internal/repository"},
+		},
+		{
+			name:      "OSS named instances",
+			resources: []string{"aliyunossx:assets", "aliyunossx:archive"},
+			files: map[string]string{
+				"bootstrap/resource.go": `aliyunossboot.Instances(aliyunossx.AssetsResourceName, aliyunossx.ArchiveResourceName)`,
+				"internal/infra/aliyunossx/client.go": `func AssetsClient() *ossx.Client {
+	return ossx.Named(AssetsResourceName)
+}`,
+				"conf.example/aliyunossx.assets.yaml":  "",
+				"conf.example/aliyunossx.archive.yaml": "",
+			},
+			absent: []string{"conf.example/aliyunossx.default.yaml"},
+		},
+		{
+			name: "user", resources: []string{"mysql:accounts", "redis:accounts", "mysql:archive"},
 			services: []string{"http", "cron"},
 			files: map[string]string{
-				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.BiucardsResourceName, mysql.ArchiveResourceName)`,
-				"conf.example/mysql.archive.yaml": "", "conf.example/redis.biucards.yaml": "",
-				"internal/infra/mysql/db.go":     "func BiucardsMasterDB",
-				"internal/infra/redis/client.go": "func BiucardsClient() *goredis.Client",
+				"bootstrap/resource.go":           `mysqlboot.Instances(mysql.AccountsResourceName, mysql.ArchiveResourceName)`,
+				"conf.example/mysql.archive.yaml": "", "conf.example/redis.accounts.yaml": "",
+				"internal/infra/mysql/db.go":     "func AccountsMasterDB",
+				"internal/infra/redis/client.go": "func AccountsClient() *goredis.Client",
 				"bootstrap/service.go":           "cronboot.Service", "internal/http/router/http.go": "",
 				"conf.example/cron.yaml": "jobs: []",
 			},
 			sessions: []string{
-				"func MySQLBiucardsSessions() *gormx.Sessions",
-				"gormx.NewSessions(mysql.BiucardsMasterDB, mysql.BiucardsSlaveDB)",
+				"func MySQLAccountsSessions() *gormx.Sessions",
+				"gormx.NewSessions(mysql.AccountsMasterDB, mysql.AccountsSlaveDB)",
 				"func MySQLArchiveSessions() *gormx.Sessions",
 				"gormx.NewSessions(mysql.ArchiveMasterDB, mysql.ArchiveSlaveDB)",
 			},
@@ -301,7 +326,7 @@ func TestElasticsearchDefaultClient(t *testing.T) {
 }
 
 func TestUnsupportedResources(t *testing.T) {
-	for _, resource := range []string{"clickhouse", "sqlite", "aliyunossx", "aliyunstsx", "aliyunesx"} {
+	for _, resource := range []string{"clickhouse", "sqlite", "aliyunstsx", "aliyunesx"} {
 		t.Run(resource, func(t *testing.T) {
 			if _, err := newProject(Options{Name: "shop", Resources: []string{resource}}); err == nil {
 				t.Errorf("accepted unsupported resource %q", resource)
