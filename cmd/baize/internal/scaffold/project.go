@@ -88,18 +88,19 @@ type configFile struct {
 
 // project 汇总校验后的项目选项和生成文件所需的数据。
 type project struct {
-	Options                            // 项目名和传入的组件选项。
-	dirs            []string           // 需要写入 .gitkeep 的预留目录。
-	ResourceKinds   []string           // 去重后的资源类型，保留首次出现的顺序。
-	Features        map[string]bool    // 已选的资源和服务类型，用于按需生成代码和文件。
-	ResourceImports []string           // 资源装配需要导入的 Go 包路径。
-	ResourceCalls   []string           // 写入启动清单的资源构造调用。
-	Databases       []databaseResource // 按类型生成数据库访问函数和仓储会话。
-	RedisInstances  []namedInstance    // 生成 Redis 实例常量和客户端访问函数。
-	NATSInstances   []namedInstance    // 生成 NATS 实例常量和客户端访问函数。
-	ServiceNames    []string           // 服务在启动清单中的名称，命名服务带实例名。
-	ServiceCalls    []string           // 写入启动清单的服务构造调用。
-	configs         []configFile       // 按选择生成的组件配置。
+	Options                                   // 项目名和传入的组件选项。
+	dirs                   []string           // 需要写入 .gitkeep 的预留目录。
+	ResourceKinds          []string           // 去重后的资源类型，保留首次出现的顺序。
+	Features               map[string]bool    // 已选的资源和服务类型，用于按需生成代码和文件。
+	ResourceImports        []string           // 资源装配需要导入的 Go 包路径。
+	ResourceCalls          []string           // 写入启动清单的资源构造调用。
+	Databases              []databaseResource // 按类型生成数据库访问函数和仓储会话。
+	RedisInstances         []namedInstance    // 生成 Redis 实例常量和客户端访问函数。
+	NATSInstances          []namedInstance    // 生成 NATS 实例常量和客户端访问函数。
+	ElasticsearchInstances []namedInstance    // 生成带主版本前缀的 Elasticsearch 客户端访问函数。
+	ServiceNames           []string           // 服务在启动清单中的名称，命名服务带实例名。
+	ServiceCalls           []string           // 写入启动清单的服务构造调用。
+	configs                []configFile       // 按选择生成的组件配置。
 }
 
 var namePart = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -153,7 +154,7 @@ type instanceGroup struct {
 func (p *project) selectResources(selection []string) (map[string]string, error) {
 	groups := make(map[string][]instanceGroup)
 	resourceReferences := make(map[string]string)
-	filenames := make(map[string]bool)
+	selectedNames := make(map[string]bool)
 	for _, raw := range selection {
 		selector, name, named := strings.Cut(raw, ":")
 		if !named {
@@ -166,68 +167,56 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 			return nil, fmt.Errorf("无效的资源 %q，可选 %s", raw, ResourceChoices())
 		}
 		r := resourceTypes[i]
-		file := r.kind + "." + name
+		key := r.selector + "." + name
 		// 生成物可能在不区分大小写的文件系统上使用。
-		if filenames[strings.ToLower(file)] {
-			return nil, fmt.Errorf("资源配置重名 %q", file)
+		if selectedNames[strings.ToLower(key)] {
+			return nil, fmt.Errorf("资源配置重名 %q", key)
 		}
-		filenames[strings.ToLower(file)] = true
-		// 相邻的同版本 ES 实例可共用 Named。交替声明的主版本仍按输入顺序打开。
+		selectedNames[strings.ToLower(key)] = true
+		// 同版本 ES 声明合并到首次出现的组，组内保留实例的输入顺序。
 		variants := groups[r.kind]
-		if len(variants) == 0 || variants[len(variants)-1].spec != r {
+		groupIndex := slices.IndexFunc(variants, func(group instanceGroup) bool { return group.spec == r })
+		if groupIndex < 0 {
+			groupIndex = len(variants)
 			variants = append(variants, instanceGroup{spec: r})
 		}
-		last := &variants[len(variants)-1]
-		last.names = append(last.names, name)
+		variants[groupIndex].names = append(variants[groupIndex].names, name)
 		groups[r.kind] = variants
 		if !slices.Contains(p.ResourceKinds, r.kind) {
 			p.ResourceKinds = append(p.ResourceKinds, r.kind)
 		}
 		p.Features[r.kind] = true
-		p.configs = append(p.configs, configFile{sample: r.sample, name: file})
-		dir := "internal/infra/" + r.kind
-		if r.databaseType == "" && r.kind != "redis" && r.kind != "nats" && !slices.Contains(p.dirs, dir) {
-			p.dirs = append(p.dirs, dir)
+		if r.kind != "elasticsearch" {
+			p.configs = append(p.configs, configFile{sample: r.sample, name: r.kind + "." + name})
 		}
 	}
 	for _, kind := range p.ResourceKinds {
-		var calls []string
-		for _, group := range groups[kind] {
-			boot := group.spec.boot
-			importPath := baizeModule + "/bootstrap/" + boot
-			if !slices.Contains(p.ResourceImports, importPath) {
-				p.ResourceImports = append(p.ResourceImports, importPath)
-			}
-			fn := "Instances"
-			if kind == "elasticsearch" {
-				fn = "Named"
-			}
-			var args []string
-			switch {
-			case group.spec.databaseType != "":
-				args = p.databaseArguments(group.spec, group.names)
-			case kind == "redis":
-				p.RedisInstances = namedInstances(group.names)
-				args = namedInstanceArguments(kind, p.RedisInstances)
-			case kind == "nats":
-				p.NATSInstances = namedInstances(group.names)
-				args = namedInstanceArguments(kind, p.NATSInstances)
-			default:
-				for _, name := range group.names {
-					args = append(args, strconv.Quote(name))
-				}
-			}
-			for i, name := range group.names {
-				resourceReferences[kind+":"+name] = args[i]
-			}
-			calls = append(calls, path.Base(boot)+"."+fn+"("+strings.Join(args, ", ")+")")
-		}
-		call := calls[0]
 		if kind == "elasticsearch" {
-			p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/elasticsearchboot")
-			call = "elasticsearchboot.Instances(" + strings.Join(calls, ", ") + ")"
+			p.addElasticsearch(groups[kind])
+			continue
 		}
-		p.ResourceCalls = append(p.ResourceCalls, call)
+		group := groups[kind][0]
+		boot := group.spec.boot
+		p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/"+boot)
+		var args []string
+		switch {
+		case group.spec.databaseType != "":
+			args = p.databaseArguments(group.spec, group.names)
+		case kind == "redis":
+			p.RedisInstances = namedInstances(group.names)
+			args = namedInstanceArguments(kind, p.RedisInstances)
+		case kind == "nats":
+			p.NATSInstances = namedInstances(group.names)
+			args = namedInstanceArguments(kind, p.NATSInstances)
+		default:
+			for _, name := range group.names {
+				args = append(args, strconv.Quote(name))
+			}
+		}
+		for i, name := range group.names {
+			resourceReferences[kind+":"+name] = args[i]
+		}
+		p.ResourceCalls = append(p.ResourceCalls, path.Base(boot)+".Instances("+strings.Join(args, ", ")+")")
 	}
 	return resourceReferences, nil
 }

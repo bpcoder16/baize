@@ -4,7 +4,8 @@ import (
 	[[range .Databases]]"[[$.Name]]/internal/infra/[[.Kind]]"
 	[[end]][[if .RedisInstances]]"[[.Name]]/internal/infra/redis"
 	[[end]][[if .NATSInstances]]"[[.Name]]/internal/infra/nats"
-	[[end]][[if or .Databases .RedisInstances .NATSInstances]]
+	[[end]][[if .ElasticsearchInstances]]"[[.Name]]/internal/infra/elasticsearch"
+	[[end]][[if or .Databases .RedisInstances .NATSInstances .ElasticsearchInstances]]
 	[[end]]baize "github.com/bpcoder16/baize/bootstrap"
 	[[range .ResourceImports]][[printf "%q" .]]
 	[[end]]

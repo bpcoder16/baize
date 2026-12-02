@@ -213,12 +213,21 @@ func TestProject(t *testing.T) {
 			},
 		},
 		{
-			name:      "mixed Elasticsearch versions",
-			resources: []string{"elasticsearch-v7:primary", "elasticsearch-v9:search", "elasticsearch-v7:archive"},
-			files: map[string]string{
-				"bootstrap/resource.go":                   `elasticsearchboot.Instances(v7.Named("primary"), v9.Named("search"), v7.Named("archive"))`,
-				"conf.example/elasticsearch.archive.yaml": "", "conf.example/elasticsearch.search.yaml": "",
+			name: "mixed Elasticsearch versions",
+			resources: []string{
+				"elasticsearch-v7", "elasticsearch-v8", "elasticsearch-v7:default1",
+				"elasticsearch-v9:search", "elasticsearch-v7:v7-default",
 			},
+			files: map[string]string{
+				"bootstrap/resource.go":                       `elasticsearchboot.Instances(v7.Named(elasticsearch.V7DefaultResourceName, elasticsearch.V7Default1ResourceName, elasticsearch.V7V7DefaultResourceName), v8.Named(elasticsearch.V8DefaultResourceName), v9.Named(elasticsearch.V9SearchResourceName))`,
+				"internal/infra/elasticsearch/client.go":      `const V7DefaultResourceName = "v7-default2"`,
+				"conf.example/elasticsearch.v7-default2.yaml": "",
+				"conf.example/elasticsearch.v8-default.yaml":  "",
+				"conf.example/elasticsearch.v7-default.yaml":  "",
+				"conf.example/elasticsearch.default1.yaml":    "",
+				"conf.example/elasticsearch.search.yaml":      "",
+			},
+			absent: []string{"conf.example/elasticsearch.default.yaml", "internal/infra/elasticsearch/.gitkeep"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -262,6 +271,32 @@ func TestProject(t *testing.T) {
 	}
 }
 
+func TestElasticsearchDefaultClient(t *testing.T) {
+	for _, version := range []string{"v7", "v8", "v9"} {
+		t.Run(version, func(t *testing.T) {
+			p, err := newProject(Options{Name: "shop", Resources: []string{"elasticsearch-" + version}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := p.render(dir, "../../../..", "v0.2.15"); err != nil {
+				t.Fatal(err)
+			}
+			prefix := strings.ToUpper(version) + "Default"
+			for file, want := range map[string]string{
+				"bootstrap/resource.go":                   "elasticsearchboot.Instances(" + version + ".Named(elasticsearch." + prefix + "ResourceName))",
+				"conf.example/elasticsearch.default.yaml": "",
+				"internal/infra/elasticsearch/client.go":  "func " + prefix + "Client() *elasticsearchx.Client {\n\treturn elasticsearchx.Named(" + prefix + "ResourceName)\n}",
+			} {
+				data, err := os.ReadFile(filepath.Join(dir, file))
+				if err != nil || !strings.Contains(string(data), want) {
+					t.Errorf("%s missing %q: %v", file, want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestUnsupportedResources(t *testing.T) {
 	for _, resource := range []string{"clickhouse", "sqlite", "aliyunossx", "aliyunstsx", "aliyunesx"} {
 		t.Run(resource, func(t *testing.T) {
@@ -277,6 +312,7 @@ func TestInvalidSelection(t *testing.T) {
 		{Name: "../escape"}, {Name: "control"}, {Name: "bad path"},
 		{Name: "app", Resources: []string{"unknown"}}, {Name: "app", Resources: []string{"mysql:a/b"}},
 		{Name: "app", Resources: []string{"redis", "redis:default"}}, {Name: "app", Services: []string{"cron:a"}},
+		{Name: "app", Resources: []string{"elasticsearch-v7", "elasticsearch-v7:DEFAULT"}},
 		{Name: "app", Services: []string{"http", "http"}}, {Name: "app", Services: []string{"nats-consumer:orders"}, Resources: []string{"nats:other"}},
 	} {
 		if _, err := newProject(o); err == nil {
