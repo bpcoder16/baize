@@ -104,6 +104,7 @@ type project struct {
 	AliyunOSSInstances     []namedInstance    // 生成 OSS 实例常量和客户端访问函数。
 	AliyunSTSInstances     []namedInstance    // 生成 STS 实例常量和客户端访问函数。
 	AliyunESInstances      []namedInstance    // 生成阿里云 ES 管理端实例常量和客户端访问函数。
+	RealtimeInstances      []namedInstance    // 生成 Realtime 实例的工厂、路由和访问函数。
 	ServiceNames           []string           // 服务在启动清单中的名称，命名服务带实例名。
 	ServiceCalls           []string           // 写入启动清单的服务构造调用。
 	configs                []configFile       // 按选择生成的组件配置。
@@ -151,6 +152,9 @@ func newProject(o Options) (*project, error) {
 	}
 	if p.Features["nats-consumer"] {
 		p.dirs = append(p.dirs, "internal/nats/consumer")
+	}
+	if p.Features["realtime"] {
+		p.dirs = append(p.dirs, "internal/realtime/handler")
 	}
 	return p, nil
 }
@@ -241,6 +245,7 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 
 func (p *project) selectServices(selection []string, resourceReferences map[string]string) error {
 	port := 8889
+	realtimePrefixes := map[string]bool{"default": true}
 	for _, raw := range selection {
 		kind, name, named := strings.Cut(raw, ":")
 		i := slices.IndexFunc(serviceTypes, func(s serviceSpec) bool {
@@ -278,7 +283,16 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 			if port > 65535 {
 				return fmt.Errorf("Realtime 实例超过可分配的端口数")
 			}
-			call = fmt.Sprintf("realtimeboot.Service(%q, realtime.NewServer)", name)
+			prefix := instancePrefix(name)
+			// 路由文件名使用小写前缀，避免大小写不敏感的文件系统上重名。
+			if name != "default" {
+				for base, suffix := prefix, 2; realtimePrefixes[strings.ToLower(prefix)]; suffix++ {
+					prefix = base + strconv.Itoa(suffix)
+				}
+			}
+			realtimePrefixes[strings.ToLower(prefix)] = true
+			p.RealtimeInstances = append(p.RealtimeInstances, namedInstance{Name: name, Prefix: prefix})
+			call = fmt.Sprintf("realtimeboot.Service(realtimeinfra.%sName, realtime.New%sServer)", prefix, prefix)
 			p.configs = append(p.configs, configFile{sample: "realtime.app", name: "realtime." + name, port: port})
 			port++
 		}

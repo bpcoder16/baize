@@ -1,0 +1,17 @@
+#!/bin/sh
+# 在项目根目录运行 go generate ./internal/model/realtimeproto。
+# protoc 36.2 下载地址 https://github.com/protocolbuffers/protobuf/releases/tag/v36.2
+# 使用 go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12 安装 Go 插件。
+set -eu
+set -- ./*.proto
+[ -e "$1" ] || exit 0
+
+test "$(protoc --version)" = "libprotoc 36.2" || {
+    echo "需要 protoc 36.2" >&2
+    exit 1
+}
+test "$(protoc-gen-go --version)" = "protoc-gen-go v1.36.12" || {
+    echo "需要 protoc-gen-go v1.36.12" >&2
+    exit 1
+}
+protoc --go_out=. --go_opt=paths=source_relative "$@"

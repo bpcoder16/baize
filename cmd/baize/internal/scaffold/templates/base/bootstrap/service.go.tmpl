@@ -6,7 +6,8 @@ import (
 	[[end]][[if index .Features "cron"]]cronrouter "[[.Name]]/internal/cron/router"
 	[[end]][[if index .Features "nats-consumer"]]"[[.Name]]/internal/infra/nats"
 	natsrouter "[[.Name]]/internal/nats/router"
-	[[end]][[if index .Features "realtime"]]"[[.Name]]/internal/realtime"
+	[[end]][[if index .Features "realtime"]]realtimeinfra "[[.Name]]/internal/infra/realtime"
+	"[[.Name]]/internal/realtime"
 	[[end]][[if .ServiceCalls]]
 	[[end]]baize "github.com/bpcoder16/baize/bootstrap"
 	[[if index .Features "http"]]"github.com/bpcoder16/baize/bootstrap/httpboot"

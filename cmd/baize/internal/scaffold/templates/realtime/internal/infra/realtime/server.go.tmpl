@@ -1,0 +1,12 @@
+package realtime
+
+import "github.com/bpcoder16/baize/service/realtime"
+[[range .RealtimeInstances]]
+// [[.Prefix]]Name 是启动清单中的 Realtime 实例名。
+const [[.Prefix]]Name = [[printf "%q" .Name]]
+
+// [[.Prefix]]Server 返回已登记的 [[.Name]] Realtime 服务。
+func [[.Prefix]]Server() (*realtime.Server, bool) {
+	return realtime.Lookup([[.Prefix]]Name)
+}
+[[end]]

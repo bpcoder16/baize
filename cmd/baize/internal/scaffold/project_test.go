@@ -32,7 +32,7 @@ func TestProject(t *testing.T) {
 			},
 			absent: []string{
 				"internal/cron", "internal/infra", "internal/nats", "internal/http",
-				"internal/model", "internal/repository",
+				"internal/model", "internal/realtime", "internal/repository",
 				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
 			},
 		},
@@ -391,7 +391,30 @@ func services() []baize.Service {
 			name: "realtime", services: []string{"realtime:app", "realtime:admin"},
 			files: map[string]string{
 				"conf.example/realtime.admin.yaml": "127.0.0.1:8890", "conf.example/realtime.app.yaml": "127.0.0.1:8889",
-				"internal/realtime/server.go": "Authenticate",
+				"bootstrap/service.go": `realtimeboot.Service(realtimeinfra.AppName, realtime.NewAppServer),
+		realtimeboot.Service(realtimeinfra.AdminName, realtime.NewAdminServer),`,
+				"internal/infra/realtime/server.go": `func AppServer() (*realtime.Server, bool) {
+	return realtime.Lookup(AppName)
+}`,
+				"internal/realtime/server.go":              "RegisterHandlers: router.AppRegisterHandlers",
+				"internal/realtime/router/app.go":          "func AppRegisterHandlers(r *realtime.Router) error",
+				"internal/realtime/router/admin.go":        "func AdminRegisterHandlers(r *realtime.Router) error",
+				"internal/realtime/handler/.gitkeep":       "",
+				"internal/model/realtimeproto/generate.go": "//go:generate sh generate.sh",
+				"internal/model/realtimeproto/generate.sh": `protoc --go_out=. --go_opt=paths=source_relative "$@"`,
+				"README.md": "go generate ./internal/model/realtimeproto",
+			},
+		},
+		{
+			name:     "HTTP and realtime names",
+			services: []string{"http", "realtime:api-read", "realtime:api_read", "realtime:tenant_test"},
+			files: map[string]string{
+				"bootstrap/service.go": `realtimeboot.Service(realtimeinfra.ApiReadName, realtime.NewApiReadServer),
+		realtimeboot.Service(realtimeinfra.ApiRead2Name, realtime.NewApiRead2Server),`,
+				"conf.example/realtime.api_read.yaml":    "/ws/api_read",
+				"internal/realtime/router/apiread.go":    "func ApiReadRegisterHandlers",
+				"internal/realtime/router/apiread2.go":   "func ApiRead2RegisterHandlers",
+				"internal/realtime/router/tenanttest.go": "func TenantTestRegisterHandlers",
 			},
 		},
 		{

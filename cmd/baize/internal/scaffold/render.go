@@ -99,6 +99,12 @@ func (p *project) render(dir, baizeDir, version string) error {
 			}
 		}
 	}
+	for _, instance := range p.RealtimeInstances {
+		dest := path.Join("internal/realtime/router", strings.ToLower(instance.Prefix)+".go")
+		if renderErr := renderFile(dir, "templates/realtime-router/handlers.go.tmpl", dest, instance); renderErr != nil {
+			return renderErr
+		}
+	}
 	return nil
 }
 

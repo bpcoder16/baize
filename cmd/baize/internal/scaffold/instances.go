@@ -20,16 +20,7 @@ func namedInstances(names []string) []namedInstance {
 	used := map[string]bool{"Default": true}
 	instances := make([]namedInstance, 0, len(names))
 	for _, name := range names {
-		parts := strings.FieldsFunc(name, func(r rune) bool {
-			return r == '-' || r == '_'
-		})
-		for i, part := range parts {
-			parts[i] = strings.ToUpper(part[:1]) + part[1:]
-		}
-		prefix := strings.Join(parts, "")
-		if !token.IsExported(prefix) {
-			prefix = "Instance" + prefix
-		}
+		prefix := instancePrefix(name)
 		if name != "default" {
 			base := prefix
 			for suffix := 2; used[prefix]; suffix++ {
@@ -40,6 +31,20 @@ func namedInstances(names []string) []namedInstance {
 		instances = append(instances, namedInstance{Name: name, Prefix: prefix})
 	}
 	return instances
+}
+
+func instancePrefix(name string) string {
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return r == '-' || r == '_'
+	})
+	for i, part := range parts {
+		parts[i] = strings.ToUpper(part[:1]) + part[1:]
+	}
+	prefix := strings.Join(parts, "")
+	if !token.IsExported(prefix) {
+		prefix = "Instance" + prefix
+	}
+	return prefix
 }
 
 func namedInstanceArguments(kind string, instances []namedInstance) []string {

@@ -5,21 +5,24 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/bpcoder16/baize/service/realtime"
-)
+	"[[.Name]]/internal/realtime/router"
 
-func NewServer() (*realtime.Server, error) {
+	"github.com/bpcoder16/baize/service/realtime"
+	"github.com/bpcoder16/pixiu/infra/websocketx"
+)
+[[range .RealtimeInstances]]
+func New[[.Prefix]]Server() (*realtime.Server, error) {
 	return realtime.NewServer(realtime.Config{
-		Authenticate: authenticate,
-		RegisterHandlers: registerHandlers,
+		Transport: websocketx.Config{},
+		// 接入业务身份校验后返回已验证的用户信息。
+		Authenticate: func(ctx context.Context, request *http.Request) (realtime.ClientInfo, error) {
+			return realtime.ClientInfo{}, errors.New("尚未配置 Realtime 握手认证")
+		},
+		RegisterHandlers: router.[[.Prefix]]RegisterHandlers,
+		// 复核不可变身份。
+		Revalidate: func(ctx context.Context, info realtime.ClientInfo) error {
+			return nil
+		},
 	})
 }
-
-// 接入业务身份校验后返回已验证的用户信息。
-func authenticate(context.Context, *http.Request) (realtime.ClientInfo, error) {
-	return realtime.ClientInfo{}, errors.New("尚未配置 Realtime 握手认证")
-}
-
-func registerHandlers(r *realtime.Router) error {
-	return nil
-}
+[[end]]

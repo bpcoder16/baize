@@ -25,7 +25,9 @@ go run -tags=with_openapi .
 [[end]]
 [[if index .Features "nats-consumer"]]在 `internal/nats/consumer/` 实现消息处理函数，在 `internal/nats/router/registry.go` 登记处理函数，并在对应的 `conf/nats-register.<实例>.yaml` 配置订阅。
 [[end]]
-[[if index .Features "realtime"]]在 `internal/realtime/server.go` 接入握手认证并登记消息处理函数。初始工厂拒绝业务连接。各实例的监听地址和路径见 `conf/realtime.<实例>.yaml`。
+[[if index .Features "realtime"]]在 `internal/realtime/server.go` 接入各实例的握手认证和身份复核，在 `internal/realtime/handler/` 实现消息处理函数，再到 `internal/realtime/router/` 的实例文件中登记。通过 `internal/infra/realtime/server.go` 中的实例访问函数获取已登记的服务。初始工厂拒绝业务连接。各实例的监听地址和路径见 `conf/realtime.<实例>.yaml`。
+
+在 `internal/model/realtimeproto/` 维护业务 `.proto` 文件。运行 `go generate ./internal/model/realtimeproto` 生成 Go 类型。
 [[end]]
 ## 测试与部署
 
