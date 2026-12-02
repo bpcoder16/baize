@@ -1,16 +1,21 @@
 package errorcode
 
 const (
-	Success = 0
+	Success             = 0
 	ErrServiceException = 400
+
 	ErrParams = 10001
 )
 
 func CodeMsg(code int) string {
 	switch code {
-	case Success: return "成功"
-	case ErrServiceException: return "服务异常"
-	case ErrParams: return "参数错误"
-	default: return "未知错误"
+	case Success:
+		return "成功"
+	case ErrServiceException:
+		return "服务异常"
+	case ErrParams:
+		return "参数错误"
+	default:
+		return "未知错误"
 	}
 }

@@ -21,7 +21,9 @@ go run -tags=with_openapi .
 [[end]]
 [[if index .Features "cron"]]在 `internal/cron/registry.go` 登记任务，在 `conf/cron.yaml` 配置调度。
 [[end]]
-[[if index .Features "nats-consumer"]]在 `internal/consumer/registry.go` 登记处理函数，在对应的 `conf/nats-register.<实例>.yaml` 配置订阅。
+[[if index .Features "nats"]]消息发布代码放在 `internal/nats/publisher/`。
+[[end]]
+[[if index .Features "nats-consumer"]]在 `internal/nats/consumer/` 实现消息处理函数，在 `internal/nats/router/registry.go` 登记处理函数，并在对应的 `conf/nats-register.<实例>.yaml` 配置订阅。
 [[end]]
 [[if index .Features "realtime"]]在 `internal/realtime/server.go` 接入握手认证并登记消息处理函数。初始工厂拒绝业务连接。各实例的监听地址和路径见 `conf/realtime.<实例>.yaml`。
 [[end]]

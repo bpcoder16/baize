@@ -13,7 +13,7 @@ import (
 	"github.com/bpcoder16/baize/bootstrap/cronboot"
 	[[end]]
 	[[if index .Features "nats-consumer"]]
-	"[[.Name]]/internal/consumer"
+	natsrouter "[[.Name]]/internal/nats/router"
 	"github.com/bpcoder16/baize/bootstrap/natsboot"
 	[[end]]
 	[[if index .Features "realtime"]]

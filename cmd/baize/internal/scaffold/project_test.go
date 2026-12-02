@@ -25,7 +25,7 @@ func TestProject(t *testing.T) {
 				"Makefile":              "OPENAPI_MODULES ?= v1",
 				"conf.example/app.yaml": `appName: "shop"`,
 			},
-			absent: []string{"internal/infra"},
+			absent: []string{"internal/infra", "internal/nats"},
 		},
 		{
 			name:      "mysql only",
@@ -48,12 +48,28 @@ func TestProject(t *testing.T) {
 			},
 		},
 		{
-			name: "worker", resources: []string{"nats"}, services: []string{"nats-consumer:default"},
+			name:      "nats publisher only",
+			resources: []string{"nats"},
 			files: map[string]string{
-				"bootstrap/service.go": `ConsumerService("default"`, "conf.example/nats-register.default.yaml": "",
-				"internal/consumer/registry.go": "", "internal/infra/nats/.gitkeep": "",
+				"internal/nats/publisher/.gitkeep": "",
+				"conf.example/nats.default.yaml":   "",
 			},
-			absent: []string{"internal/http", "openapi", "conf.example/gin.yaml"},
+			absent: []string{"internal/nats/router", "internal/nats/consumer", "conf.example/nats-register.default.yaml"},
+		},
+		{
+			name:      "worker",
+			resources: []string{"nats"},
+			services:  []string{"nats-consumer:default"},
+			files: map[string]string{
+				"bootstrap/service.go":                    `ConsumerService("default", natsrouter.JetStream, natsrouter.Core)`,
+				"conf.example/nats-register.default.yaml": "",
+				"internal/nats/router/registry.go":        "package router",
+				"internal/nats/consumer/.gitkeep":         "",
+				"internal/nats/publisher/.gitkeep":        "",
+				"internal/infra/nats/.gitkeep":            "",
+				"README.md":                               "internal/nats/router/registry.go",
+			},
+			absent: []string{"internal/http", "internal/consumer", "openapi", "conf.example/gin.yaml"},
 		},
 		{
 			name: "realtime", services: []string{"realtime:app", "realtime:admin"},

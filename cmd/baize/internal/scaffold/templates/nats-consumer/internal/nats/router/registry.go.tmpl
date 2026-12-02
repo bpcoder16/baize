@@ -1,8 +1,8 @@
-package consumer
+package router
 
 import "github.com/bpcoder16/pixiu/infra/natsx"
 
 var (
 	JetStream = natsx.MustNewJetStreamHandlerRegistry()
-	Core = natsx.MustNewCoreHandlerRegistry()
+	Core      = natsx.MustNewCoreHandlerRegistry()
 )

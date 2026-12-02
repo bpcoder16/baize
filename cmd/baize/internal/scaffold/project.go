@@ -132,6 +132,12 @@ func newProject(o Options) (*project, error) {
 	if err = p.selectServices(o.Services, resources); err != nil {
 		return nil, err
 	}
+	if p.Features["nats"] {
+		p.dirs = append(p.dirs, "internal/nats/publisher")
+	}
+	if p.Features["nats-consumer"] {
+		p.dirs = append(p.dirs, "internal/nats/consumer")
+	}
 	return p, nil
 }
 
@@ -237,7 +243,7 @@ func (p *project) selectServices(selection []string, resources map[string]bool) 
 			call = "cronboot.Service(cron.Registry)"
 			p.configs = append(p.configs, configFile{sample: "cron", name: "cron"})
 		case "nats-consumer":
-			call = fmt.Sprintf("natsboot.ConsumerService(%q, consumer.JetStream, consumer.Core)", name)
+			call = fmt.Sprintf("natsboot.ConsumerService(%q, natsrouter.JetStream, natsrouter.Core)", name)
 			p.configs = append(p.configs, configFile{sample: "nats-register.default", name: "nats-register." + name})
 		case "realtime":
 			if port > 65535 {
