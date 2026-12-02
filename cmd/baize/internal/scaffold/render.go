@@ -74,12 +74,13 @@ func (p *project) render(dir, baizeDir, version string) error {
 	if renderErr := p.renderTree(dir, "base"); renderErr != nil {
 		return renderErr
 	}
-	if len(p.MySQLInstances) != 0 {
-		if renderErr := p.renderTree(dir, "mysql"); renderErr != nil {
+	for _, database := range p.Databases {
+		dest := path.Join("internal/infra", database.Kind, "db.go")
+		if renderErr := renderFile(dir, "templates/database/db.go.tmpl", dest, database); renderErr != nil {
 			return renderErr
 		}
 	}
-	if len(p.SessionInstances) != 0 {
+	if len(p.Databases) != 0 {
 		if renderErr := p.renderTree(dir, "sessions"); renderErr != nil {
 			return renderErr
 		}
@@ -107,29 +108,33 @@ func (p *project) renderTree(dir, group string) error {
 		if walkErr != nil || d.IsDir() {
 			return walkErr
 		}
-		data, err := templates.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		t, err := template.New(src).Delims("[[", "]]").Parse(string(data))
-		if err != nil {
-			return err
-		}
-		var out bytes.Buffer
-		if executeErr := t.Execute(&out, p); executeErr != nil {
-			return executeErr
-		}
 		dest := strings.TrimSuffix(strings.TrimPrefix(src, root+"/"), ".tmpl")
 		if dest == "gitignore" {
 			dest = ".gitignore"
 		}
-		data = out.Bytes()
-		if strings.HasSuffix(dest, ".go") {
-			data, err = format.Source(data)
-			if err != nil {
-				return fmt.Errorf("格式化 %s: %w", dest, err)
-			}
-		}
-		return writeFile(dir, dest, data)
+		return renderFile(dir, src, dest, p)
 	})
+}
+
+func renderFile(dir, src, dest string, values any) error {
+	data, err := templates.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	t, err := template.New(src).Delims("[[", "]]").Parse(string(data))
+	if err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	if executeErr := t.Execute(&out, values); executeErr != nil {
+		return executeErr
+	}
+	data = out.Bytes()
+	if strings.HasSuffix(dest, ".go") {
+		data, err = format.Source(data)
+		if err != nil {
+			return fmt.Errorf("格式化 %s: %w", dest, err)
+		}
+	}
+	return writeFile(dir, dest, data)
 }

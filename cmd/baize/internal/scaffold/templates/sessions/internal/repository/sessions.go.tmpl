@@ -1,33 +1,15 @@
 package repository
 
 import (
-	[[if .SessionDrivers]]"context"
-
-	[[end]][[if .MySQLInstances]]"[[.Name]]/internal/infra/mysql"
-
-	[[end]]"github.com/bpcoder16/pixiu/infra/gormx"
-	[[range .SessionDrivers]]"github.com/bpcoder16/pixiu/infra/[[.]]x"
-	[[end]][[if .SessionDrivers]]"gorm.io/gorm"
+	[[range .Databases]]"[[$.Name]]/internal/infra/[[.Kind]]"
 	[[end]]
+	"github.com/bpcoder16/pixiu/infra/gormx"
 )
-[[range .SessionInstances]]
-[[if eq .Kind "mysql"]]var sessionsFor[[.Prefix]] = gormx.NewSessions(mysql.[[.Prefix]]MasterDB, mysql.[[.Prefix]]SlaveDB)
-[[else if eq .Kind "sqlite"]]var sessionsFor[[.Prefix]] = gormx.NewSessions(dbFor[[.Prefix]], dbFor[[.Prefix]])
+[[range $database := .Databases]][[range .Instances]][[$prefix := print $database.TypeName .Prefix]]
+var sessionsFor[[$prefix]] = gormx.NewSessions([[$database.Kind]].[[.Prefix]]MasterDB, [[$database.Kind]].[[.Prefix]]SlaveDB)
 
-func dbFor[[.Prefix]](ctx context.Context) *gorm.DB {
-	return sqlitex.Named([[printf "%q" .Name]]).DB(ctx)
+// [[$prefix]]Sessions 返回 [[.Name]] [[$database.TypeName]] 实例的会话入口。建立会话时才使用连接池。
+func [[$prefix]]Sessions() *gormx.Sessions {
+	return sessionsFor[[$prefix]]
 }
-[[else]]var sessionsFor[[.Prefix]] = gormx.NewSessions(
-	func(ctx context.Context) *gorm.DB {
-		return [[.Kind]]x.Named([[printf "%q" .Name]]).MasterDB(ctx)
-	},
-	func(ctx context.Context) *gorm.DB {
-		return [[.Kind]]x.Named([[printf "%q" .Name]]).SlaveDB(ctx)
-	},
-)
-[[end]]
-// [[.Prefix]]Sessions 返回 [[.Name]] [[.TypeName]] 实例的会话入口。建立会话时才使用连接池。
-func [[.Prefix]]Sessions() *gormx.Sessions {
-	return sessionsFor[[.Prefix]]
-}
-[[end]]
+[[end]][[end]]

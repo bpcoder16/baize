@@ -55,14 +55,29 @@ func TestProject(t *testing.T) {
 				"internal/model/entity/.gitkeep":  "",
 			},
 			sessions: []string{
-				"func DefaultSessions() *gormx.Sessions",
-				"gormx.NewSessions(mysql.DefaultMasterDB, mysql.DefaultSlaveDB)",
+				"func MySQLDefaultSessions() *gormx.Sessions",
+				"var sessionsForMySQLDefault = gormx.NewSessions(mysql.DefaultMasterDB, mysql.DefaultSlaveDB)",
 			},
 			absent: []string{
 				"internal/infra/redis", "internal/infra/mysql/.gitkeep",
 				"internal/model/request", "internal/model/response", "internal/repository/.gitkeep",
 				"internal/http", "openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
 			},
+		},
+		{
+			name:      "postgresql only",
+			resources: []string{"postgresql"},
+			files: map[string]string{
+				"bootstrap/resource.go":                `postgresqlboot.Instances(postgresql.DefaultResourceName)`,
+				"internal/infra/postgresql/db.go":      `postgresqlx.Named(DefaultResourceName).SlaveDB(ctx)`,
+				"conf.example/postgresql.default.yaml": "",
+				"internal/model/entity/.gitkeep":       "",
+			},
+			sessions: []string{
+				"func PostgreSQLDefaultSessions() *gormx.Sessions",
+				"var sessionsForPostgreSQLDefault = gormx.NewSessions(postgresql.DefaultMasterDB, postgresql.DefaultSlaveDB)",
+			},
+			absent: []string{"internal/infra/mysql", "internal/infra/postgresql/.gitkeep"},
 		},
 		{
 			name: "user", resources: []string{"mysql:biucards", "redis:biucards", "mysql:archive"},
@@ -76,9 +91,9 @@ func TestProject(t *testing.T) {
 				"conf.example/cron.yaml": "jobs: []",
 			},
 			sessions: []string{
-				"func BiucardsSessions() *gormx.Sessions",
+				"func MySQLBiucardsSessions() *gormx.Sessions",
 				"gormx.NewSessions(mysql.BiucardsMasterDB, mysql.BiucardsSlaveDB)",
-				"func ArchiveSessions() *gormx.Sessions",
+				"func MySQLArchiveSessions() *gormx.Sessions",
 				"gormx.NewSessions(mysql.ArchiveMasterDB, mysql.ArchiveSlaveDB)",
 			},
 		},
@@ -97,31 +112,27 @@ func TestProject(t *testing.T) {
 				"internal/infra/mysql/db.go": `mysqlx.Named(ReadReplica2ResourceName).SlaveDB(ctx)`,
 			},
 			sessions: []string{
-				"func Default2Sessions() *gormx.Sessions",
-				"func ReadReplica2Sessions() *gormx.Sessions",
+				"func MySQLDefault2Sessions() *gormx.Sessions",
+				"func MySQLReadReplica2Sessions() *gormx.Sessions",
 				"gormx.NewSessions(mysql.ReadReplica2MasterDB, mysql.ReadReplica2SlaveDB)",
 			},
 		},
 		{
-			name: "mixed GORM resources",
-			resources: []string{
-				"postgresql:archive", "mysql:archive", "sqlite:archive",
-				"clickhouse:archive", "postgresql:audit", "mysql:postgreSQL-archive",
+			name:      "mixed GORM resources",
+			resources: []string{"postgresql", "mysql", "postgresql:archive", "mysql:archive"},
+			files: map[string]string{
+				"bootstrap/resource.go":                `postgresqlboot.Instances(postgresql.DefaultResourceName, postgresql.ArchiveResourceName)`,
+				"internal/infra/postgresql/db.go":      `postgresqlx.Named(ArchiveResourceName).MasterDB(ctx)`,
+				"conf.example/postgresql.archive.yaml": "",
+				"conf.example/mysql.archive.yaml":      "",
 			},
 			sessions: []string{
-				"func ArchiveSessions() *gormx.Sessions",
+				"func MySQLDefaultSessions() *gormx.Sessions",
+				"func PostgreSQLDefaultSessions() *gormx.Sessions",
+				"func MySQLArchiveSessions() *gormx.Sessions",
 				"func PostgreSQLArchiveSessions() *gormx.Sessions",
-				"gormx.NewSessions(mysql.PostgreSQLArchiveMasterDB, mysql.PostgreSQLArchiveSlaveDB)",
-				"func PostgreSQLArchive2Sessions() *gormx.Sessions",
-				`postgresqlx.Named("archive").MasterDB(ctx)`,
-				`postgresqlx.Named("archive").SlaveDB(ctx)`,
-				"func SQLiteArchiveSessions() *gormx.Sessions",
-				`sqlitex.Named("archive").DB(ctx)`,
-				"func ClickHouseArchiveSessions() *gormx.Sessions",
-				`clickhousex.Named("archive").MasterDB(ctx)`,
-				`clickhousex.Named("archive").SlaveDB(ctx)`,
-				"func AuditSessions() *gormx.Sessions",
-				`postgresqlx.Named("audit").MasterDB(ctx)`,
+				"var sessionsForMySQLArchive = gormx.NewSessions(mysql.ArchiveMasterDB, mysql.ArchiveSlaveDB)",
+				"var sessionsForPostgreSQLArchive = gormx.NewSessions(postgresql.ArchiveMasterDB, postgresql.ArchiveSlaveDB)",
 			},
 		},
 		{
@@ -208,21 +219,11 @@ func TestProject(t *testing.T) {
 	}
 }
 
-func TestGORMResourceDirectories(t *testing.T) {
-	for _, resource := range []string{"postgresql", "sqlite", "clickhouse"} {
+func TestUnsupportedResources(t *testing.T) {
+	for _, resource := range []string{"clickhouse", "sqlite", "aliyunossx", "aliyunstsx", "aliyunesx"} {
 		t.Run(resource, func(t *testing.T) {
-			p, err := newProject(Options{Name: "shop", Resources: []string{resource}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			dir := t.TempDir()
-			if err := p.render(dir, "../../../..", "v0.2.15"); err != nil {
-				t.Fatal(err)
-			}
-			for _, file := range []string{"internal/model/entity/.gitkeep", "internal/repository/sessions.go"} {
-				if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
-					t.Errorf("%s: %v", file, err)
-				}
+			if _, err := newProject(Options{Name: "shop", Resources: []string{resource}}); err == nil {
+				t.Errorf("accepted unsupported resource %q", resource)
 			}
 		})
 	}

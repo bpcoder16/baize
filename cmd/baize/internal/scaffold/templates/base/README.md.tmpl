@@ -39,5 +39,3 @@ make package-test
 
 部署包目标为 Linux amd64。输出目录为 `output/` 和 `output-test/`，部署时在包内准备 `conf/`。
 [[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。[[else if .ServiceCalls]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[else]]使用 `./bin/[[.Name]]` 运行一次性任务。资源初始化和准备步骤完成后进程退出。[[end]]
-[[if index .Features "sqlite"]]SQLite 构建需要启用 CGO 并提供目标平台 C 编译器。跨平台打包时通过 CC 指定 Linux amd64 交叉编译器。
-[[end]]

@@ -25,25 +25,21 @@ type Options struct {
 // resourceSpec 将 CLI 资源选项映射到启动装配包和示例配置。
 // Elasticsearch 各主版本使用不同的 selector，共用同一个资源步骤。
 type resourceSpec struct {
-	selector string // --resource 接受的类型名，例如 elasticsearch-v8。
-	kind     string // 启动清单中的资源类型，也是实例配置的文件名前缀。
-	boot     string // 相对于 Baize bootstrap 的装配包路径。
-	sample   string // Baize conf.example 中的模板文件名，省略 .yaml 后缀。
+	selector     string // --resource 接受的类型名，例如 elasticsearch-v8。
+	kind         string // 启动清单中的资源类型，也是实例配置的文件名前缀。
+	boot         string // 相对于 Baize bootstrap 的装配包路径。
+	sample       string // Baize conf.example 中的模板文件名，省略 .yaml 后缀。
+	databaseType string // 非空时用于生成数据库访问函数和仓储会话。
 }
 
 var resourceTypes = []resourceSpec{
-	{"mysql", "mysql", "mysqlboot", "mysql.default"},
-	{"redis", "redis", "redisboot", "redis.default"},
-	{"nats", "nats", "natsboot", "nats.default"},
-	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default"},
-	{"clickhouse", "clickhouse", "clickhouseboot", "clickhouse.default"},
-	{"sqlite", "sqlite", "sqliteboot", "sqlite.default"},
-	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default"},
-	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default"},
-	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default"},
-	{"aliyunossx", "aliyunossx", "aliyunossboot", "aliyunossx.default"},
-	{"aliyunstsx", "aliyunstsx", "aliyunstsboot", "aliyunstsx.oss"},
-	{"aliyunesx", "aliyunesx", "aliyunesboot", "aliyunesx.search-control"},
+	{"mysql", "mysql", "mysqlboot", "mysql.default", "MySQL"},
+	{"redis", "redis", "redisboot", "redis.default", ""},
+	{"nats", "nats", "natsboot", "nats.default", ""},
+	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL"},
+	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default", ""},
+	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", ""},
+	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", ""},
 }
 
 // serviceSpec 定义 CLI 支持的服务类型及其参数校验规则。
@@ -92,18 +88,16 @@ type configFile struct {
 
 // project 汇总校验后的项目选项和生成文件所需的数据。
 type project struct {
-	Options                             // 项目名和传入的组件选项。
-	dirs             []string           // 需要写入 .gitkeep 的预留目录。
-	ResourceKinds    []string           // 去重后的资源类型，保留首次出现的顺序。
-	Features         map[string]bool    // 已选的资源和服务类型，用于按需生成代码和文件。
-	ResourceImports  []string           // 资源装配需要导入的 Go 包路径。
-	ResourceCalls    []string           // 写入启动清单的资源构造调用。
-	MySQLInstances   []databaseInstance // 生成 MySQL 实例常量和主从库访问函数。
-	SessionInstances []sessionInstance  // 生成仓储层的 GORM 会话入口。
-	SessionDrivers   []string           // 仓储会话直接使用的 Pixiu 客户端类型。
-	ServiceNames     []string           // 服务在启动清单中的名称，命名服务带实例名。
-	ServiceCalls     []string           // 写入启动清单的服务构造调用。
-	configs          []configFile       // 按选择生成的组件配置。
+	Options                            // 项目名和传入的组件选项。
+	dirs            []string           // 需要写入 .gitkeep 的预留目录。
+	ResourceKinds   []string           // 去重后的资源类型，保留首次出现的顺序。
+	Features        map[string]bool    // 已选的资源和服务类型，用于按需生成代码和文件。
+	ResourceImports []string           // 资源装配需要导入的 Go 包路径。
+	ResourceCalls   []string           // 写入启动清单的资源构造调用。
+	Databases       []databaseResource // 按类型生成数据库访问函数和仓储会话。
+	ServiceNames    []string           // 服务在启动清单中的名称，命名服务带实例名。
+	ServiceCalls    []string           // 写入启动清单的服务构造调用。
+	configs         []configFile       // 按选择生成的组件配置。
 }
 
 var namePart = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
@@ -131,7 +125,7 @@ func newProject(o Options) (*project, error) {
 	if err = p.selectServices(o.Services, resources); err != nil {
 		return nil, err
 	}
-	if len(p.SessionInstances) != 0 {
+	if len(p.Databases) != 0 {
 		p.dirs = append(p.dirs, "internal/model/entity")
 	}
 	if p.Features["http"] {
@@ -191,7 +185,7 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		p.Features[r.kind] = true
 		p.configs = append(p.configs, configFile{sample: r.sample, name: file})
 		dir := "internal/infra/" + r.kind
-		if r.kind != "mysql" && !slices.Contains(p.dirs, dir) {
+		if r.databaseType == "" && !slices.Contains(p.dirs, dir) {
 			p.dirs = append(p.dirs, dir)
 		}
 	}
@@ -208,8 +202,8 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 				fn = "Named"
 			}
 			var args []string
-			if kind == "mysql" {
-				args = p.mysqlArguments(group.names)
+			if group.spec.databaseType != "" {
+				args = p.databaseArguments(group.spec, group.names)
 			} else {
 				for _, name := range group.names {
 					args = append(args, strconv.Quote(name))
@@ -224,7 +218,6 @@ func (p *project) selectResources(selection []string) (map[string]bool, error) {
 		}
 		p.ResourceCalls = append(p.ResourceCalls, call)
 	}
-	p.selectSessions(groups)
 	return resources, nil
 }
 
