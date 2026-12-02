@@ -84,7 +84,7 @@ func TestProject(t *testing.T) {
 			resources: []string{"redis"},
 			files: map[string]string{
 				"bootstrap/resource.go": `redisboot.Instances(redis.DefaultResourceName)`,
-				"internal/infra/redis/client.go": `func Client() *goredis.Client {
+				"internal/infra/redis/client.go": `func DefaultClient() *goredis.Client {
 	return redisx.Named(DefaultResourceName).Client()
 }`,
 				"conf.example/redis.default.yaml": "",
@@ -164,7 +164,7 @@ func TestProject(t *testing.T) {
 			resources: []string{"nats"},
 			files: map[string]string{
 				"bootstrap/resource.go": `natsboot.Instances(nats.DefaultResourceName)`,
-				"internal/infra/nats/client.go": `func Client() *natsx.Client {
+				"internal/infra/nats/client.go": `func DefaultClient() *natsx.Client {
 	return natsx.Named(DefaultResourceName)
 }`,
 				"internal/nats/publisher/.gitkeep": "",

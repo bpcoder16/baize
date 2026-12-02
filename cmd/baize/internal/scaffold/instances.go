@@ -12,9 +12,6 @@ type namedInstance struct {
 }
 
 func (i namedInstance) ClientName() string {
-	if i.Name == "default" {
-		return "Client"
-	}
 	return i.Prefix + "Client"
 }
 

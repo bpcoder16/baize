@@ -64,8 +64,8 @@ baize new --resource nats:events --service nats-consumer:events event-worker
 - `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、Redis、NATS 和 Elasticsearch 7/8/9。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
 - `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
 - 选择 MySQL 或 PostgreSQL 时生成相应的 `internal/infra/<类型>/db.go`，并生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个数据库实例提供带类型前缀的会话入口，例如 `mysql:orders` 对应 `repository.MySQLOrdersSessions()`，默认 PostgreSQL 实例对应 `repository.PostgreSQLDefaultSessions()`。选择 HTTP 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
-- 选择 Redis 时生成 `internal/infra/redis/client.go`，启动清单引用该包中的资源名常量。默认实例通过 `redis.Client()` 访问，命名实例如 `redis:cache` 通过 `redis.CacheClient()` 访问。
-- 选择 NATS 时生成 `internal/infra/nats/client.go`。默认实例通过 `nats.Client()` 访问，命名实例如 `nats:events` 通过 `nats.EventsClient()` 访问。启动清单和消费服务引用该包中的资源名常量。
+- 选择 Redis 时生成 `internal/infra/redis/client.go`，启动清单引用该包中的资源名常量。默认实例通过 `redis.DefaultClient()` 访问，命名实例如 `redis:cache` 通过 `redis.CacheClient()` 访问。
+- 选择 NATS 时生成 `internal/infra/nats/client.go`。默认实例通过 `nats.DefaultClient()` 访问，命名实例如 `nats:events` 通过 `nats.EventsClient()` 访问。启动清单和消费服务引用该包中的资源名常量。
 - CLI 只创建新目录。生成工程的 `go.mod` 使用与当前 CLI 相同的 Baize 模块版本，并运行 `go mod tidy`。已有工程通过自己的 `go.mod` 升级。创建项目所用的 CLI 需通过带版本或提交后缀的 `go install` 安装，例如上面的 `@latest`。
 
 ### 手动创建 HTTP 服务
