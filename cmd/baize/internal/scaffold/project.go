@@ -143,6 +143,9 @@ func newProject(o Options) (*project, error) {
 			"internal/model/response",
 		)
 	}
+	if p.Features["cron"] {
+		p.dirs = append(p.dirs, "internal/cron/handler")
+	}
 	if p.Features["nats"] {
 		p.dirs = append(p.dirs, "internal/nats/publisher")
 	}
@@ -266,7 +269,7 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 )`
 			p.configs = append(p.configs, configFile{sample: "http", name: "http"}, configFile{sample: "gin", name: "gin"})
 		case "cron":
-			call = "cronboot.Service(cron.Registry)"
+			call = "cronboot.Service(cronrouter.Registry)"
 			p.configs = append(p.configs, configFile{sample: "cron", name: "cron"})
 		case "nats-consumer":
 			call = fmt.Sprintf("natsboot.ConsumerService(%s, natsrouter.JetStream, natsrouter.Core)", resourceReference)

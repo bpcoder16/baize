@@ -1,26 +1,19 @@
 package bootstrap
 
 import (
-	baize "github.com/bpcoder16/baize/bootstrap"
-	[[if index .Features "http"]]
-	"[[.Name]]/internal/http/router"
+	[[if index .Features "http"]]"[[.Name]]/internal/http/router"
 	_ "[[.Name]]/openapi"
-
-	"github.com/bpcoder16/baize/bootstrap/httpboot"
-	"github.com/bpcoder16/pixiu/infra/ginx"
-	[[end]]
-	[[if index .Features "cron"]]
-	"[[.Name]]/internal/cron"
-	"github.com/bpcoder16/baize/bootstrap/cronboot"
-	[[end]]
-	[[if index .Features "nats-consumer"]]
-	"[[.Name]]/internal/infra/nats"
+	[[end]][[if index .Features "cron"]]cronrouter "[[.Name]]/internal/cron/router"
+	[[end]][[if index .Features "nats-consumer"]]"[[.Name]]/internal/infra/nats"
 	natsrouter "[[.Name]]/internal/nats/router"
-	"github.com/bpcoder16/baize/bootstrap/natsboot"
-	[[end]]
-	[[if index .Features "realtime"]]
-	"[[.Name]]/internal/realtime"
-	"github.com/bpcoder16/baize/bootstrap/realtimeboot"
+	[[end]][[if index .Features "realtime"]]"[[.Name]]/internal/realtime"
+	[[end]][[if .ServiceCalls]]
+	[[end]]baize "github.com/bpcoder16/baize/bootstrap"
+	[[if index .Features "http"]]"github.com/bpcoder16/baize/bootstrap/httpboot"
+	"github.com/bpcoder16/pixiu/infra/ginx"
+	[[end]][[if index .Features "cron"]]"github.com/bpcoder16/baize/bootstrap/cronboot"
+	[[end]][[if index .Features "nats-consumer"]]"github.com/bpcoder16/baize/bootstrap/natsboot"
+	[[end]][[if index .Features "realtime"]]"github.com/bpcoder16/baize/bootstrap/realtimeboot"
 	[[end]]
 )
 

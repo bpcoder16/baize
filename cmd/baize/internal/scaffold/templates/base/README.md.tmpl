@@ -19,7 +19,7 @@ go run -tags=with_openapi .
 
 带文档的构建提供 `/docs/v1` 和 `/openapi/v1.json`。
 [[end]]
-[[if index .Features "cron"]]在 `internal/cron/registry.go` 登记任务，在 `conf/cron.yaml` 配置调度。
+[[if index .Features "cron"]]在 `internal/cron/handler/` 实现任务处理函数，在 `internal/cron/router/registry.go` 登记，并在 `conf/cron.yaml` 配置调度。
 [[end]]
 [[if index .Features "nats"]]消息发布代码放在 `internal/nats/publisher/`。
 [[end]]

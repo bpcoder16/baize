@@ -18,14 +18,20 @@ func TestProject(t *testing.T) {
 		{
 			name: "default",
 			files: map[string]string{
-				"go.mod":                "module shop\n",
-				"main.go":               `"shop/bootstrap"`,
+				"go.mod": "module shop\n",
+				"main.go": `import (
+	"os"
+
+	"shop/bootstrap"
+
+	baize "github.com/bpcoder16/baize/bootstrap"
+)`,
 				"bootstrap/service.go":  "return nil",
 				"bootstrap/resource.go": "return nil",
 				"conf.example/app.yaml": `appName: "shop"`,
 			},
 			absent: []string{
-				"internal/infra", "internal/nats", "internal/http",
+				"internal/cron", "internal/infra", "internal/nats", "internal/http",
 				"internal/model", "internal/repository",
 				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
 			},
@@ -37,11 +43,10 @@ func TestProject(t *testing.T) {
 				"bootstrap/service.go": `package bootstrap
 
 import (
-	baize "github.com/bpcoder16/baize/bootstrap"
-
 	"shop/internal/http/router"
 	_ "shop/openapi"
 
+	baize "github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/baize/bootstrap/httpboot"
 	"github.com/bpcoder16/pixiu/infra/ginx"
 )
@@ -66,6 +71,30 @@ func services() []baize.Service {
 	}`,
 			},
 			absent: []string{"errorcode", "internal/model/entity", "internal/repository"},
+		},
+		{
+			name:     "cron only",
+			services: []string{"cron"},
+			files: map[string]string{
+				"bootstrap/service.go": `package bootstrap
+
+import (
+	cronrouter "shop/internal/cron/router"
+
+	baize "github.com/bpcoder16/baize/bootstrap"
+	"github.com/bpcoder16/baize/bootstrap/cronboot"
+)
+
+func services() []baize.Service {
+	return []baize.Service{
+		cronboot.Service(cronrouter.Registry),
+	}
+}`,
+				"internal/cron/router/registry.go": "package router",
+				"internal/cron/handler/.gitkeep":   "",
+				"README.md":                        "在 `internal/cron/handler/` 实现任务处理函数，在 `internal/cron/router/registry.go` 登记",
+			},
+			absent: []string{"internal/cron/registry.go"},
 		},
 		{
 			name:      "mysql only",
@@ -224,8 +253,35 @@ func services() []baize.Service {
 				"conf.example/mysql.archive.yaml": "", "conf.example/redis.accounts.yaml": "",
 				"internal/infra/mysql/db.go":     "func AccountsMasterDB",
 				"internal/infra/redis/client.go": "func AccountsClient() *goredis.Client",
-				"bootstrap/service.go":           "cronboot.Service", "internal/http/router/http.go": "",
-				"conf.example/cron.yaml": "jobs: []",
+				"bootstrap/service.go": `import (
+	cronrouter "shop/internal/cron/router"
+	"shop/internal/http/router"
+	_ "shop/openapi"
+
+	baize "github.com/bpcoder16/baize/bootstrap"
+	"github.com/bpcoder16/baize/bootstrap/cronboot"
+	"github.com/bpcoder16/baize/bootstrap/httpboot"
+	"github.com/bpcoder16/pixiu/infra/ginx"
+)
+
+func services() []baize.Service {
+	return []baize.Service{
+		httpboot.Gin(router.Register,
+			ginx.OpenAPIModule{Name: "v1", Title: "V1"},
+		),
+		cronboot.Service(cronrouter.Registry),
+	}
+}`,
+				"internal/http/handler/base.go": `import (
+	"net/http"
+	"strings"
+
+	"shop/internal/http/errorcode"
+
+	"github.com/gin-gonic/gin"
+)`,
+				"internal/http/router/http.go": "",
+				"conf.example/cron.yaml":       "jobs: []",
 			},
 			sessions: []string{
 				"func MySQLAccountsSessions() *gormx.Sessions",
