@@ -14,6 +14,7 @@ import (
 	"text/template"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
 //go:embed templates
@@ -85,11 +86,14 @@ func (p *project) render(dir, baizeDir, version string) error {
 			return renderErr
 		}
 	}
-	for _, kind := range []string{"redis", "nats", "elasticsearch", "aliyunossx", "aliyunstsx", "aliyunesx"} {
-		if p.Features[kind] {
-			if renderErr := p.renderTree(dir, kind); renderErr != nil {
-				return renderErr
-			}
+	for _, client := range p.clients {
+		src := "templates/client/client.go.tmpl"
+		if client.Kind == "redis" {
+			src = "templates/redis/client.go.tmpl"
+		}
+		dest := path.Join("internal/infra", client.Kind, "client.go")
+		if renderErr := renderFile(dir, src, dest, client); renderErr != nil {
+			return renderErr
 		}
 	}
 	for _, s := range serviceTypes {
@@ -100,7 +104,12 @@ func (p *project) render(dir, baizeDir, version string) error {
 		}
 	}
 	for _, instance := range p.RealtimeInstances {
-		dest := path.Join("internal/realtime/router", strings.ToLower(instance.Prefix)+".go")
+		stem := strings.ToLower(instance.Prefix)
+		// 保留实例名及 Go 符号，只给 Windows 设备名对应的路由文件添加后缀。
+		if module.CheckFilePath(stem+".go") != nil {
+			stem += "_handlers"
+		}
+		dest := path.Join("internal/realtime/router", stem+".go")
 		if renderErr := renderFile(dir, "templates/realtime-router/handlers.go.tmpl", dest, instance); renderErr != nil {
 			return renderErr
 		}

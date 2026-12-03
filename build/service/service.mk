@@ -26,8 +26,10 @@ target_go = GOOS="$$service_goos" GOARCH="$$service_goarch" GOAMD64=v1 CGO_ENABL
 # 已存在的符号链接按物理路径解析，尚未创建的子目录也参与重叠检查。
 check-output:
 	@set -eu; \
-	case "$$BINARY_NAME" in ''|.|..|*/*|control|supervise|deploy_local_node.sh|sync_files.sh|.binary-name|*[[:cntrl:]]*) \
-		echo "Invalid BINARY_NAME: $$BINARY_NAME" >&2; exit 1;; esac; \
+	invalid_name() { echo "Invalid BINARY_NAME: $$BINARY_NAME" >&2; exit 1; }; \
+	case "$$BINARY_NAME" in ''|.|..|*/*|*[[:cntrl:]]*) invalid_name;; esac; \
+	case "$$(printf '%s' "$$BINARY_NAME" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in \
+		control|supervise|deploy_local_node.sh|sync_files.sh|.binary-name) invalid_name;; esac; \
 	resolve() ( \
 		set -f; IFS=/; path=; case "$$1" in /*) ;; *) path=$$(pwd -P);; esac; \
 		for part in $$1; do \

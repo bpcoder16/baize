@@ -418,6 +418,21 @@ func services() []baize.Service {
 			},
 		},
 		{
+			name:      "portable realtime filenames and independent Go identifiers",
+			resources: []string{"nats:api-app", "nats:APIApp"},
+			services:  []string{"realtime:con", "realtime:COM1", "realtime:api-app", "realtime:APIApp", "realtime:_default", "realtime:default"},
+			files: map[string]string{
+				"internal/realtime/router/con_handlers.go":  "func ConRegisterHandlers",
+				"internal/realtime/router/com1_handlers.go": "func COM1RegisterHandlers",
+				"internal/realtime/router/apiapp.go":        "func ApiAppRegisterHandlers",
+				"internal/realtime/router/apiapp2.go":       "func APIApp2RegisterHandlers",
+				"internal/realtime/router/default2.go":      "func Default2RegisterHandlers",
+				"internal/realtime/router/default.go":       "func DefaultRegisterHandlers",
+				"internal/infra/nats/client.go":             "func APIAppClient()",
+			},
+			absent: []string{"internal/realtime/router/con.go", "internal/realtime/router/com1.go"},
+		},
+		{
 			name:      "one Elasticsearch version with multiple instances",
 			resources: []string{"elasticsearch-v7", "elasticsearch-v7:archive"},
 			files: map[string]string{
@@ -536,6 +551,8 @@ func TestUnsupportedResources(t *testing.T) {
 func TestInvalidSelection(t *testing.T) {
 	for _, o := range []Options{
 		{Name: "../escape"}, {Name: "control"}, {Name: "bad path"},
+		{Name: "Control"}, {Name: "SUPERVISE"}, {Name: "vendor"}, {Name: "go"}, {Name: "toolchain"},
+		{Name: "all"}, {Name: "std"}, {Name: "cmd"},
 		{Name: "app", Resources: []string{"unknown"}}, {Name: "app", Resources: []string{"mysql:a/b"}},
 		{Name: "app", Resources: []string{"redis", "redis:default"}}, {Name: "app", Services: []string{"cron:a"}},
 		{Name: "app", Resources: []string{"elasticsearch-v7", "elasticsearch-v7:DEFAULT"}},

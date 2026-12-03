@@ -1,0 +1,12 @@
+package [[.Kind]]
+
+import "github.com/bpcoder16/pixiu/infra/[[.ClientPath]]"
+[[range .Instances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] [[$.TypeName]] 实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.ClientName]] 返回共享的 [[.Name]] [[$.TypeName]] 客户端。
+func [[.ClientName]]() *[[$.ClientPackage]].Client {
+	return [[$.ClientPackage]].Named([[.Prefix]]ResourceName)
+}
+[[end]]

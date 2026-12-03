@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+module=github.com/bpcoder16/baize
+version=v0.0.0-cli-smoke
+source_dir="$work/src/$module@$version"
+proxy_dir="$work/proxy/$module/@v"
+mkdir -p "$source_dir" "$proxy_dir"
+
+# 用工作树的源码和资源制作临时模块，未发布的改动也能走真实版本解析和 tidy。
+git ls-files -co --exclude-standard -z -- '*.go' '*.tmpl' go.mod go.sum build/service conf.example |
+    while IFS= read -r -d '' file; do
+        if [[ -f "$file" ]]; then printf '%s\0' "$file"; fi
+    done | tar -cf - --null -T - | tar -xf - -C "$source_dir"
+(cd "$work/src" && zip -qrD "$proxy_dir/$version.zip" "$module@$version")
+cp "$source_dir/go.mod" "$proxy_dir/$version.mod"
+printf '{"Version":"%s","Time":"2000-01-01T00:00:00Z"}\n' "$version" > "$proxy_dir/$version.info"
+
+cache=$(go env GOMODCACHE)
+proxy=$(go env GOPROXY)
+export GOPROXY="file://$work/proxy,file://$cache/cache/download,$proxy"
+export GOMODCACHE="$work/modcache" GOWORK=off GOFLAGS=-modcacherw
+export GONOSUMDB="$module,$(go env GONOSUMDB)" GONOPROXY=none
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export GIT_AUTHOR_NAME=Baize GIT_AUTHOR_EMAIL=baize@example.com
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+unset GO GOOS GOARCH BAIZE_TEMPLATE BINARY_NAME OUTDIR TEST_OUTDIR SERVICE_CGO_ENABLED
+
+cd "$work"
+go mod init smoke-driver
+go mod edit -require="$module@$version"
+go build -mod=mod -o "$work/baize" "$module/cmd/baize"
+[[ "$(./baize version)" == "baize $version" ]]
+./baize new --resource mysql:orders --resource postgresql --resource redis --resource nats:events \
+    --resource elasticsearch-v7 --resource elasticsearch-v8 --resource elasticsearch-v9 \
+    --resource aliyunossx --resource aliyunstsx --resource aliyunesx \
+    --service http --service cron --service nats-consumer:events --service realtime:con smoke-shop
+
+cd smoke-shop
+go build ./...
+make package GOOS=linux GOARCH=amd64
+binary=output/bin/smoke-shop
+[[ -x "$binary" && "$(cat output/bin/.binary-name)" == smoke-shop ]]
+info=$(go version -m "$binary")
+grep -Fxq $'\tpath\tsmoke-shop' <<< "$info"
+grep -Fxq $'\tbuild\tGOOS=linux' <<< "$info"
+grep -Fxq $'\tbuild\tGOARCH=amd64' <<< "$info"

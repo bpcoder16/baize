@@ -4,6 +4,8 @@ Go 模块为 `[[.Name]]`。启动清单在 `bootstrap/`，可以在 resource.go 
 
 ## 本地运行
 
+如果上级目录有 `go.work`，独立运行本项目时先执行 `export GOWORK=off`。需要和父工作区联调时，在本项目目录执行 `go work use .` 将模块加入该工作区。
+
 ```sh
 cp -R conf.example conf
 [[if .ResourceKinds]]# 启动前填写 conf/ 下各资源实例的连接配置。

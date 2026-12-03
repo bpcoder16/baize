@@ -43,7 +43,7 @@ cp -R conf.example conf
 go run .
 ```
 
-`baize new` 需要本机安装 Git 并设置提交者的姓名和邮箱。生成完成后会在新目录初始化 `main` 分支，提交 `初始化完成 Baize 骨架代码`。初始提交失败时，CLI 会返回 Git 错误并清理暂存目录。
+`baize new` 需要本机安装 Git 并设置提交者的姓名和邮箱。生成完成后会在新目录初始化 `main` 分支，提交 `初始化完成 Baize 骨架代码`。初始提交失败时，CLI 会返回 Git 错误并清理暂存目录。若上级目录有 `go.work`，可在新项目目录执行 `go work use .` 将其加入工作区，或用 `export GOWORK=off` 独立运行。
 
 项目名同时用作目录名和 Go 模块名。资源和服务按选项生成，省略两类选项时只创建基础骨架。上面的命令显式启用了 Gin HTTP，可通过 `/health` 和 `/ready` 检查启动状态。生成的 Makefile 复用 Baize 打包规则。运行 `make openapi` 后用 `go run -tags=with_openapi .` 启动，即可打开 `/docs/v1`。
 
@@ -71,6 +71,8 @@ baize new --resource nats:events --service nats-consumer:events event-worker
 - 选择 `aliyunstsx` 时生成 `internal/infra/aliyunstsx/client.go` 和每个实例对应的 `aliyunstsx.<实例名>.yaml`。默认实例通过 `aliyunstsx.DefaultClient()` 访问，命名实例如 `aliyunstsx:backup` 通过 `aliyunstsx.BackupClient()` 访问。
 - 选择 `aliyunesx` 时生成 `internal/infra/aliyunesx/client.go` 和每个实例对应的 `aliyunesx.<实例名>.yaml`。默认实例通过 `aliyunesx.DefaultClient()` 访问，命名实例如 `aliyunesx:search-control` 通过 `aliyunesx.SearchControlClient()` 访问。
 - CLI 只创建新目录。生成工程的 `go.mod` 使用与当前 CLI 相同的 Baize 模块版本，并运行 `go mod tidy`。已有工程通过自己的 `go.mod` 升级。创建项目所用的 CLI 需通过带版本或提交后缀的 `go install` 安装，例如上面的 `@latest`。
+
+修改脚手架后，在仓库根目录运行 `bash cmd/baize/smoke_test.sh`。脚本使用 Git、tar 和 zip 将当前源码打成临时 Go 模块，构建对应版本的 CLI，再生成混合服务工程、编译并检查 Linux amd64 部署包中的业务程序。
 
 ### 手动创建 HTTP 服务
 

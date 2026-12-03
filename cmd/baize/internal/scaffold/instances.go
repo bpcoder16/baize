@@ -20,17 +20,25 @@ func namedInstances(names []string) []namedInstance {
 	used := map[string]bool{"Default": true}
 	instances := make([]namedInstance, 0, len(names))
 	for _, name := range names {
-		prefix := instancePrefix(name)
-		if name != "default" {
-			base := prefix
-			for suffix := 2; used[prefix]; suffix++ {
-				prefix = base + strconv.Itoa(suffix)
-			}
-		}
-		used[prefix] = true
-		instances = append(instances, namedInstance{Name: name, Prefix: prefix})
+		instances = append(instances, nextInstance(name, used, false))
 	}
 	return instances
+}
+
+func nextInstance(name string, used map[string]bool, foldCase bool) namedInstance {
+	base := instancePrefix(name)
+	key := base
+	if foldCase {
+		key = strings.ToLower(base)
+	}
+	suffix := ""
+	if name != "default" {
+		for n := 2; used[key+suffix]; n++ {
+			suffix = strconv.Itoa(n)
+		}
+	}
+	used[key+suffix] = true
+	return namedInstance{Name: name, Prefix: base + suffix}
 }
 
 func instancePrefix(name string) string {

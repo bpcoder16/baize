@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"golang.org/x/mod/module"
@@ -25,25 +24,33 @@ type Options struct {
 // resourceSpec 将 CLI 资源选项映射到启动装配包和示例配置。
 // Elasticsearch 各主版本使用不同的 selector，共用同一个资源步骤。
 type resourceSpec struct {
-	selector     string // --resource 接受的类型名，例如 elasticsearch-v8。
-	kind         string // 启动清单中的资源类型，也是实例配置的文件名前缀。
-	boot         string // 相对于 Baize bootstrap 的装配包路径。
-	sample       string // Baize conf.example 中的模板文件名，省略 .yaml 后缀。
-	databaseType string // 非空时用于生成数据库访问函数和仓储会话。
+	selector   string // --resource 接受的类型名，例如 elasticsearch-v8。
+	Kind       string // 启动清单中的资源类型，也是实例配置的文件名前缀。
+	boot       string // 相对于 Baize bootstrap 的装配包路径。
+	sample     string // Baize conf.example 中的模板文件名，省略 .yaml 后缀。
+	TypeName   string // 客户端注释中的类型名，也是数据库会话入口的前缀。
+	ClientPath string // 相对于 Pixiu infra 的客户端包路径。数据库使用专用的会话模板。
 }
 
 var resourceTypes = []resourceSpec{
-	{"mysql", "mysql", "mysqlboot", "mysql.default", "MySQL"},
-	{"redis", "redis", "redisboot", "redis.default", ""},
-	{"nats", "nats", "natsboot", "nats.default", ""},
-	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL"},
-	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default", ""},
-	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", ""},
-	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", ""},
-	{"aliyunossx", "aliyunossx", "aliyunossboot", "aliyunossx.default", ""},
-	{"aliyunstsx", "aliyunstsx", "aliyunstsboot", "aliyunstsx.oss", ""},
-	{"aliyunesx", "aliyunesx", "aliyunesboot", "aliyunesx.search-control", ""},
+	{"mysql", "mysql", "mysqlboot", "mysql.default", "MySQL", ""},
+	{"redis", "redis", "redisboot", "redis.default", "Redis", "redisx"},
+	{"nats", "nats", "natsboot", "nats.default", "NATS", "natsx"},
+	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL", ""},
+	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
+	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
+	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
+	{"aliyunossx", "aliyunossx", "aliyunossboot", "aliyunossx.default", "OSS", "aliyun/ossx"},
+	{"aliyunstsx", "aliyunstsx", "aliyunstsboot", "aliyunstsx.oss", "STS", "aliyun/stsx"},
+	{"aliyunesx", "aliyunesx", "aliyunesboot", "aliyunesx.search-control", "阿里云 ES 管理端", "aliyun/esx"},
 }
+
+type resourceInstances struct {
+	resourceSpec
+	Instances []namedInstance
+}
+
+func (r resourceInstances) ClientPackage() string { return path.Base(r.ClientPath) }
 
 // serviceSpec 定义 CLI 支持的服务类型及其参数校验规则。
 type serviceSpec struct {
@@ -91,31 +98,33 @@ type configFile struct {
 
 // project 汇总校验后的项目选项和生成文件所需的数据。
 type project struct {
-	Options                                   // 项目名和传入的组件选项。
-	dirs                   []string           // 需要写入 .gitkeep 的预留目录。
-	ResourceKinds          []string           // 去重后的资源类型，保留首次出现的顺序。
-	Features               map[string]bool    // 已选的资源和服务类型，用于按需生成代码和文件。
-	ResourceImports        []string           // 资源装配需要导入的 Go 包路径。
-	ResourceCalls          []string           // 写入启动清单的资源构造调用。
-	Databases              []databaseResource // 按类型生成数据库访问函数和仓储会话。
-	RedisInstances         []namedInstance    // 生成 Redis 实例常量和客户端访问函数。
-	NATSInstances          []namedInstance    // 生成 NATS 实例常量和客户端访问函数。
-	ElasticsearchInstances []namedInstance    // 生成带主版本前缀的 Elasticsearch 客户端访问函数。
-	AliyunOSSInstances     []namedInstance    // 生成 OSS 实例常量和客户端访问函数。
-	AliyunSTSInstances     []namedInstance    // 生成 STS 实例常量和客户端访问函数。
-	AliyunESInstances      []namedInstance    // 生成阿里云 ES 管理端实例常量和客户端访问函数。
-	RealtimeInstances      []namedInstance    // 生成 Realtime 实例的工厂、路由和访问函数。
-	ServiceNames           []string           // 服务在启动清单中的名称，命名服务带实例名。
-	ServiceCalls           []string           // 写入启动清单的服务构造调用。
-	configs                []configFile       // 按选择生成的组件配置。
+	Options                               // 项目名和传入的组件选项。
+	dirs              []string            // 需要写入 .gitkeep 的预留目录。
+	ResourceKinds     []string            // 去重后的资源类型，保留首次出现的顺序。
+	Features          map[string]bool     // 已选的资源和服务类型，用于按需生成代码和文件。
+	ResourceImports   []string            // 资源装配需要导入的 Go 包路径。
+	ResourceCalls     []string            // 写入启动清单的资源构造调用。
+	Databases         []resourceInstances // 按类型生成数据库访问函数和仓储会话。
+	clients           []resourceInstances // 每类资源生成一份命名客户端访问文件。
+	RealtimeInstances []namedInstance     // 生成 Realtime 实例的工厂、路由和访问函数。
+	ServiceNames      []string            // 服务在启动清单中的名称，命名服务带实例名。
+	ServiceCalls      []string            // 写入启动清单的服务构造调用。
+	configs           []configFile        // 按选择生成的组件配置。
 }
 
 var namePart = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func newProject(o Options) (*project, error) {
-	if !namePart.MatchString(o.Name) || o.Name[0] == '-' || !filepath.IsLocal(o.Name) ||
-		slices.Contains([]string{"control", "supervise"}, o.Name) {
+	if !namePart.MatchString(o.Name) || o.Name[0] == '-' || !filepath.IsLocal(o.Name) {
 		return nil, fmt.Errorf("无效的项目名 %q", o.Name)
+	}
+	// 项目名同时用于部署包的 bin/ 和 Go 模块导入路径。
+	if strings.EqualFold(o.Name, "control") || strings.EqualFold(o.Name, "supervise") {
+		return nil, fmt.Errorf("项目名 %q 与部署包的程序名冲突", o.Name)
+	}
+	switch o.Name {
+	case "vendor", "go", "toolchain", "all", "std", "cmd":
+		return nil, fmt.Errorf("项目名 %q 在 Go 模块或包路径中有特殊含义", o.Name)
 	}
 	if err := module.CheckImportPath(o.Name); err != nil {
 		return nil, err
@@ -187,20 +196,20 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 		}
 		selectedNames[strings.ToLower(key)] = true
 		// 同版本 ES 声明合并到首次出现的组，组内保留实例的输入顺序。
-		variants := groups[r.kind]
+		variants := groups[r.Kind]
 		groupIndex := slices.IndexFunc(variants, func(group instanceGroup) bool { return group.spec == r })
 		if groupIndex < 0 {
 			groupIndex = len(variants)
 			variants = append(variants, instanceGroup{spec: r})
 		}
 		variants[groupIndex].names = append(variants[groupIndex].names, name)
-		groups[r.kind] = variants
-		if !slices.Contains(p.ResourceKinds, r.kind) {
-			p.ResourceKinds = append(p.ResourceKinds, r.kind)
+		groups[r.Kind] = variants
+		if !slices.Contains(p.ResourceKinds, r.Kind) {
+			p.ResourceKinds = append(p.ResourceKinds, r.Kind)
 		}
-		p.Features[r.kind] = true
-		if r.kind != "elasticsearch" {
-			p.configs = append(p.configs, configFile{sample: r.sample, name: r.kind + "." + name})
+		p.Features[r.Kind] = true
+		if r.Kind != "elasticsearch" {
+			p.configs = append(p.configs, configFile{sample: r.sample, name: r.Kind + "." + name})
 		}
 	}
 	for _, kind := range p.ResourceKinds {
@@ -211,30 +220,13 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 		group := groups[kind][0]
 		boot := group.spec.boot
 		p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/"+boot)
-		var args []string
-		switch {
-		case group.spec.databaseType != "":
-			args = p.databaseArguments(group.spec, group.names)
-		case kind == "redis":
-			p.RedisInstances = namedInstances(group.names)
-			args = namedInstanceArguments(kind, p.RedisInstances)
-		case kind == "nats":
-			p.NATSInstances = namedInstances(group.names)
-			args = namedInstanceArguments(kind, p.NATSInstances)
-		case kind == "aliyunossx":
-			p.AliyunOSSInstances = namedInstances(group.names)
-			args = namedInstanceArguments(kind, p.AliyunOSSInstances)
-		case kind == "aliyunstsx":
-			p.AliyunSTSInstances = namedInstances(group.names)
-			args = namedInstanceArguments(kind, p.AliyunSTSInstances)
-		case kind == "aliyunesx":
-			p.AliyunESInstances = namedInstances(group.names)
-			args = namedInstanceArguments(kind, p.AliyunESInstances)
-		default:
-			for _, name := range group.names {
-				args = append(args, strconv.Quote(name))
-			}
+		resource := resourceInstances{resourceSpec: group.spec, Instances: namedInstances(group.names)}
+		if resource.ClientPath == "" {
+			p.Databases = append(p.Databases, resource)
+		} else {
+			p.clients = append(p.clients, resource)
 		}
+		args := namedInstanceArguments(kind, resource.Instances)
 		for i, name := range group.names {
 			resourceReferences[kind+":"+name] = args[i]
 		}
@@ -283,16 +275,10 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 			if port > 65535 {
 				return fmt.Errorf("Realtime 实例超过可分配的端口数")
 			}
-			prefix := instancePrefix(name)
 			// 路由文件名使用小写前缀，避免大小写不敏感的文件系统上重名。
-			if name != "default" {
-				for base, suffix := prefix, 2; realtimePrefixes[strings.ToLower(prefix)]; suffix++ {
-					prefix = base + strconv.Itoa(suffix)
-				}
-			}
-			realtimePrefixes[strings.ToLower(prefix)] = true
-			p.RealtimeInstances = append(p.RealtimeInstances, namedInstance{Name: name, Prefix: prefix})
-			call = fmt.Sprintf("realtimeboot.Service(realtimeinfra.%sName, realtime.New%sServer)", prefix, prefix)
+			instance := nextInstance(name, realtimePrefixes, true)
+			p.RealtimeInstances = append(p.RealtimeInstances, instance)
+			call = fmt.Sprintf("realtimeboot.Service(realtimeinfra.%sName, realtime.New%sServer)", instance.Prefix, instance.Prefix)
 			p.configs = append(p.configs, configFile{sample: "realtime.app", name: "realtime." + name, port: port})
 			port++
 		}

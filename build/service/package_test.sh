@@ -34,6 +34,13 @@ printf 'package main\nfunc main() {}\n' > main.go
 mkdir openapi
 printf '// @title V1\n// @version 1.0\npackage openapi\n' > openapi/v1.go
 
+for name in Control SUPERVISE Deploy_Local_Node.sh SYNC_FILES.SH .Binary-Name; do
+    if run_make check-output BINARY_NAME="$name"; then
+        echo "accepted reserved binary name: $name" >&2
+        exit 1
+    fi
+done
+
 run_make check-release
 [[ ! -e output && ! -e output-test && ! -e openapi/v1_docs.go ]]
 

@@ -8,6 +8,7 @@ import (
 func (p *project) addElasticsearch(groups []instanceGroup) {
 	p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/elasticsearchboot")
 	calls := make([]string, 0, len(groups))
+	client := resourceInstances{resourceSpec: groups[0].spec}
 	for _, group := range groups {
 		version := path.Base(group.spec.boot)
 		versionPrefix := strings.ToUpper(version)
@@ -19,10 +20,11 @@ func (p *project) addElasticsearch(groups []instanceGroup) {
 			instance.Prefix = versionPrefix + instance.Prefix
 			p.configs = append(p.configs, configFile{sample: group.spec.sample, name: "elasticsearch." + instance.Name})
 		}
-		p.ElasticsearchInstances = append(p.ElasticsearchInstances, instances...)
+		client.Instances = append(client.Instances, instances...)
 		p.ResourceImports = append(p.ResourceImports, baizeModule+"/bootstrap/"+group.spec.boot)
 		args := namedInstanceArguments("elasticsearch", instances)
 		calls = append(calls, formatResourceCall(version+".Named", args))
 	}
+	p.clients = append(p.clients, client)
 	p.ResourceCalls = append(p.ResourceCalls, formatResourceCall("elasticsearchboot.Instances", calls))
 }

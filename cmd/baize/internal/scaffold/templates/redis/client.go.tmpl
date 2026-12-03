@@ -4,7 +4,7 @@ import (
 	"github.com/bpcoder16/pixiu/infra/redisx"
 	goredis "github.com/redis/go-redis/v9"
 )
-[[range .RedisInstances]]
+[[range .Instances]]
 // [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] Redis 实例名。
 const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
 
