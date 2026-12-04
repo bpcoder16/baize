@@ -34,6 +34,44 @@ go mod init smoke-driver
 go mod edit -require="$module@$version"
 go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 [[ "$(./baize version)" == "baize $version" ]]
+./baize new --help 2>&1 | grep -w httpcall >/dev/null
+./baize new --resource httpcall --resource httpcall:orders smoke-httpcall
+(
+    cd smoke-httpcall
+    # 一次性任务只装配出站客户端，启动时不需要下游在线。
+    cp -R conf.example conf
+    go run .
+    cat > httpcall_test.go <<'EOF'
+package main
+
+import (
+	"testing"
+
+	"smoke-httpcall/bootstrap"
+	"smoke-httpcall/internal/infra/httpcall"
+
+	"github.com/bpcoder16/pixiu/lifecycle"
+)
+
+func TestHTTPCall(t *testing.T) {
+	var stack lifecycle.Stack
+	defer stack.Close()
+	if err := bootstrap.NewPlan().Resources[0].Init("conf", &stack); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	req := httpcall.DefaultRequest(ctx)
+	if req == httpcall.DefaultRequest(ctx) || req.Context() != ctx || httpcall.OrdersRequest(ctx).Context() != ctx {
+		t.Fatal("每次调用都应创建绑定当前上下文的新请求")
+	}
+	if httpcall.DefaultClient() == httpcall.OrdersClient() {
+		t.Fatal("默认实例与 orders 应使用不同客户端")
+	}
+}
+EOF
+    go test .
+)
+
 ./baize new --resource sqlite --resource sqlite:cache smoke-sqlite
 (
     cd smoke-sqlite
@@ -46,7 +84,7 @@ go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 )
 
 ./baize new --resource mysql:orders --resource postgresql --resource redis --resource nats:events \
-    --resource clickhouse --resource clickhouse:events \
+    --resource clickhouse --resource clickhouse:events --resource httpcall:orders \
     --resource elasticsearch-v7 --resource elasticsearch-v8 --resource elasticsearch-v9 \
     --resource aliyunossx --resource aliyunstsx --resource aliyunesx \
     --service http --service cron --service nats-consumer:events --service realtime:con smoke-shop

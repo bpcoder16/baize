@@ -57,6 +57,9 @@ baize new --resource clickhouse:events --resource clickhouse:archive analytics
 # 使用默认 SQLite 内存库的一次性任务
 baize new --resource sqlite local-task
 
+# 一次性任务，使用默认和 orders 两个 HTTP 下游客户端
+baize new --resource httpcall --resource httpcall:orders sync-task
+
 # HTTP 服务，连接同名的 MySQL 和 Redis
 baize new --resource mysql:accounts --resource redis:accounts --service http user-service
 
@@ -67,10 +70,11 @@ baize new --resource mysql:orders --resource mysql:archive --service http --serv
 baize new --resource nats:events --service nats-consumer:events event-worker
 ```
 
-- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、SQLite、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
+- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、SQLite、HTTP 下游客户端、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
 - `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
 - 选择 MySQL、PostgreSQL、ClickHouse 或 SQLite 时，脚手架生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个实例的会话入口都带数据库类型前缀。MySQL 和 PostgreSQL 通过 `*gormx.Sessions` 区分主从，例如 `repository.MySQLOrdersSessions().MasterDB(ctx)`。ClickHouse 和 SQLite 通过 `*gormx.SingleDBSessions` 统一读写，例如 `repository.ClickHouseEventsSessions().DB(ctx)` 和 `repository.SQLiteDefaultSessions().DB(ctx)`。
-- 选择 HTTP 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
+- 选择 `--service http` 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
+- `--resource httpcall` 可独立于 `--service http` 使用。脚手架生成 `internal/infra/httpcall/client.go` 和每个实例的 `conf.example/httpcall.<实例名>.yaml`。使用 `httpcall.DefaultRequest(ctx)` 创建默认实例的请求，选择 `httpcall:orders` 后可调用 `httpcall.OrdersRequest(ctx).Get("/orders")`。通过 `httpcall.DefaultClient()` 或 `httpcall.OrdersClient()` 借用共享客户端。地址模式和重试设置见[HTTP 下游客户端](#http-下游客户端)。
 - 选择 ClickHouse 时生成 `internal/infra/clickhouse/client.go`。使用 `clickhouse.DefaultDB(ctx)` 读写默认实例，使用 `clickhouse.EventsDB(ctx)` 读写 `clickhouse:events`。通过 `clickhouse.DefaultClient()` 或 `clickhouse.EventsClient()` 获取共享客户端，跨批写入时调用客户端的 `CreateInBatches(ctx, rows, size)`。
 - 选择 SQLite 时生成 `internal/infra/sqlite/db.go`。默认实例使用 `sqlite.DefaultDB(ctx)`，`sqlite:cache` 使用 `sqlite.CacheDB(ctx)`。示例使用内存库，持久化时将 `dsn` 改为文件路径。生成的 Makefile 默认启用 CGO，需要 C 编译器，跨平台打包时需配置目标平台的 `CC`。
 - 选择 Redis 时生成 `internal/infra/redis/client.go`，启动清单引用该包中的资源名常量。默认实例通过 `redis.DefaultClient()` 访问，命名实例如 `redis:cache` 通过 `redis.CacheClient()` 访问。

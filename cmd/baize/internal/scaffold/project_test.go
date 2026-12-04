@@ -70,7 +70,39 @@ func services() []baize.Service {
 		returnErrJson(ctx, errorcode.ErrParams, err.Error())
 	}`,
 			},
-			absent: []string{"errorcode", "internal/model/entity", "internal/repository"},
+			absent: []string{"errorcode", "internal/model/entity", "internal/repository", "internal/infra/httpcall", "conf.example/httpcall.default.yaml"},
+		},
+		{
+			name:      "httpcall default without service",
+			resources: []string{"httpcall"},
+			files: map[string]string{
+				"bootstrap/resource.go": `httpcallboot.Instances(httpcall.DefaultResourceName)`,
+				"bootstrap/service.go":  "return nil",
+				"internal/infra/httpcall/client.go": `func DefaultRequest(ctx context.Context) *resty.Request {
+	return DefaultClient().Request(ctx)
+}`,
+				"conf.example/httpcall.default.yaml": `baseURL: "http://127.0.0.1:8080"`,
+				"README.md":                          "internal/infra/httpcall/client.go",
+			},
+			absent: []string{"internal/http", "internal/model", "internal/repository", "conf.example/http.yaml", "conf.example/gin.yaml"},
+		},
+		{
+			name:      "httpcall named instances with HTTP service",
+			resources: []string{"httpcall:orders", "httpcall:payment"},
+			services:  []string{"http"},
+			files: map[string]string{
+				"bootstrap/resource.go": `httpcallboot.Instances(
+			httpcall.OrdersResourceName,
+			httpcall.PaymentResourceName,
+		),`,
+				"bootstrap/service.go": "httpboot.Gin(",
+				"internal/infra/httpcall/client.go": `func OrdersRequest(ctx context.Context) *resty.Request {
+	return OrdersClient().Request(ctx)
+}`,
+				"conf.example/httpcall.orders.yaml":  "propagateLogID: true",
+				"conf.example/httpcall.payment.yaml": "logRequests: true",
+			},
+			absent: []string{"conf.example/httpcall.default.yaml", "internal/repository"},
 		},
 		{
 			name:     "cron only",
@@ -635,6 +667,7 @@ func TestElasticsearchDefaultClient(t *testing.T) {
 func TestInvalidSelection(t *testing.T) {
 	for _, o := range []Options{
 		{Name: "app", Resources: []string{"sqlite", "sqlite:default"}},
+		{Name: "app", Resources: []string{"httpcall", "httpcall:default"}},
 		{Name: "../escape"}, {Name: "control"}, {Name: "bad path"},
 		{Name: "Control"}, {Name: "SUPERVISE"}, {Name: "vendor"}, {Name: "go"}, {Name: "toolchain"},
 		{Name: "all"}, {Name: "std"}, {Name: "cmd"},

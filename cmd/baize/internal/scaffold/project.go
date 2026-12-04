@@ -36,6 +36,7 @@ var resourceTypes = []resourceSpec{
 	{"mysql", "mysql", "mysqlboot", "mysql.default", "MySQL", ""},
 	{"redis", "redis", "redisboot", "redis.default", "Redis", "redisx"},
 	{"nats", "nats", "natsboot", "nats.default", "NATS", "natsx"},
+	{"httpcall", "httpcall", "httpcallboot", "httpcall.default", "HTTP 下游", "httpcall"},
 	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL", ""},
 	{"clickhouse", "clickhouse", "clickhouseboot", "clickhouse.default", "ClickHouse", ""},
 	{"sqlite", "sqlite", "sqliteboot", "sqlite.default", "SQLite", ""},

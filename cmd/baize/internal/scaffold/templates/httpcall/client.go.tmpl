@@ -1,0 +1,22 @@
+package httpcall
+
+import (
+	"context"
+
+	"github.com/bpcoder16/pixiu/infra/httpcall"
+	"github.com/go-resty/resty/v2"
+)
+[[range .Instances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] HTTP 下游实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.ClientName]] 返回共享的 [[.Name]] HTTP 下游客户端。
+func [[.ClientName]]() *httpcall.Client {
+	return httpcall.Named([[.Prefix]]ResourceName)
+}
+
+// [[.Prefix]]Request 创建绑定当前上下文的 [[.Name]] HTTP 请求。
+func [[.Prefix]]Request(ctx context.Context) *resty.Request {
+	return [[.ClientName]]().Request(ctx)
+}
+[[end]]

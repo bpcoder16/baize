@@ -14,6 +14,8 @@ cp -R conf.example conf
 
 [[if index .Features "sqlite"]]SQLite 需要启用 CGO 并安装 C 编译器。通过 `internal/infra/sqlite/db.go` 中的实例函数获取会话。示例使用 `:memory:`，进程退出后数据丢失。需要持久化时，将对应配置的 `dsn` 改为数据库文件路径。
 
+[[end]][[if index .Features "httpcall"]]HTTP 下游客户端可独立于 HTTP 服务使用。按实例编辑 `conf/httpcall.<实例名>.yaml`，使用 `internal/infra/httpcall/client.go` 中对应实例的请求函数，例如默认实例的 `httpcall.DefaultRequest(ctx)` 或 orders 实例的 `httpcall.OrdersRequest(ctx)`。每次调用创建新请求，底层客户端由应用统一关闭。单节点填写 `baseURL`，集群填写 `cluster.baseURLs`，两者都省略时请传入完整 URL。
+
 [[end]][[if index .Features "http"]]HTTP 默认监听 127.0.0.1:8888。存活和就绪探针分别为 `/health`、`/ready`。在 `internal/http/router/v1.go` 中登记业务接口，操作的 Swag 注释使用 `@x-module-v1 true`。
 
 ```sh
