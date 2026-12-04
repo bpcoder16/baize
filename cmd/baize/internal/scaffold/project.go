@@ -38,6 +38,7 @@ var resourceTypes = []resourceSpec{
 	{"nats", "nats", "natsboot", "nats.default", "NATS", "natsx"},
 	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL", ""},
 	{"clickhouse", "clickhouse", "clickhouseboot", "clickhouse.default", "ClickHouse", "clickhousex"},
+	{"sqlite", "sqlite", "sqliteboot", "sqlite.default", "SQLite", "sqlitex"},
 	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
 	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
 	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},

@@ -1,5 +1,5 @@
 # 与 app.yaml 放在同一目录，由 cronboot.Service 读取。
-loggerName: ""  # 留空使用默认日志。独立日志需在 app.yaml 的 log.names 和此处填写同一名称
+loggerName: "cron"  # 留空使用默认日志。独立日志需在 app.yaml 的 log.names 和此处填写同一名称
 
 # 可选 Redis 调度锁。同组副本共用 Redis 数据库、锁前缀和任务名，未获锁的副本跳过本轮。
 # 启用时取消下列配置的注释。

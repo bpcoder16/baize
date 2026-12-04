@@ -132,6 +132,37 @@ func services() []baize.Service {
 			absent: []string{"internal/infra/mysql", "internal/infra/postgresql/.gitkeep"},
 		},
 		{
+			name:      "sqlite only",
+			resources: []string{"sqlite"},
+			files: map[string]string{
+				"bootstrap/resource.go": `sqliteboot.Instances(sqlite.DefaultResourceName)`,
+				"internal/infra/sqlite/db.go": `func DefaultDB(ctx context.Context) *gorm.DB {
+	return sqlitex.Named(DefaultResourceName).DB(ctx)
+}`,
+				"conf.example/sqlite.default.yaml": `dsn: ":memory:"`,
+				"Makefile":                         "SERVICE_CGO_ENABLED ?= 1",
+			},
+			absent: []string{"internal/infra/sqlite/client.go", "internal/repository/sessions.go"},
+		},
+		{
+			name:      "sqlite multiple instances with mysql",
+			resources: []string{"sqlite:cache", "mysql", "sqlite:archive"},
+			files: map[string]string{
+				"bootstrap/resource.go": `sqliteboot.Instances(
+			sqlite.CacheResourceName,
+			sqlite.ArchiveResourceName,
+		),
+		mysqlboot.Instances(mysql.DefaultResourceName),`,
+				"internal/infra/sqlite/db.go": `func ArchiveDB(ctx context.Context) *gorm.DB {
+	return sqlitex.Named(ArchiveResourceName).DB(ctx)
+}`,
+				"conf.example/sqlite.cache.yaml":   `dsn: ":memory:"`,
+				"conf.example/sqlite.archive.yaml": `dsn: ":memory:"`,
+			},
+			sessions: []string{"func MySQLDefaultSessions() *gormx.Sessions"},
+			absent:   []string{"internal/infra/sqlite/client.go", "conf.example/sqlite.default.yaml"},
+		},
+		{
 			name:      "clickhouse only",
 			resources: []string{"clickhouse"},
 			files: map[string]string{
@@ -575,7 +606,7 @@ func TestElasticsearchDefaultClient(t *testing.T) {
 
 func TestInvalidSelection(t *testing.T) {
 	for _, o := range []Options{
-		{Name: "app", Resources: []string{"sqlite"}},
+		{Name: "app", Resources: []string{"sqlite", "sqlite:default"}},
 		{Name: "../escape"}, {Name: "control"}, {Name: "bad path"},
 		{Name: "Control"}, {Name: "SUPERVISE"}, {Name: "vendor"}, {Name: "go"}, {Name: "toolchain"},
 		{Name: "all"}, {Name: "std"}, {Name: "cmd"},

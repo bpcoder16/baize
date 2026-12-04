@@ -34,6 +34,15 @@ go mod init smoke-driver
 go mod edit -require="$module@$version"
 go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 [[ "$(./baize version)" == "baize $version" ]]
+./baize new --resource sqlite --resource sqlite:cache smoke-sqlite
+(
+    cd smoke-sqlite
+    # 本机运行一次性任务，验证 CGO 驱动能打开两个内存库。
+    make build-release GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)"
+    cp -R conf.example conf
+    ./output/bin/smoke-sqlite
+)
+
 ./baize new --resource mysql:orders --resource postgresql --resource redis --resource nats:events \
     --resource clickhouse --resource clickhouse:events \
     --resource elasticsearch-v7 --resource elasticsearch-v8 --resource elasticsearch-v9 \

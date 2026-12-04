@@ -87,11 +87,15 @@ func (p *project) render(dir, baizeDir, version string) error {
 		}
 	}
 	for _, client := range p.clients {
-		src := "templates/client/client.go.tmpl"
-		if client.Kind == "redis" || client.Kind == "clickhouse" {
-			src = path.Join("templates", client.Kind, "client.go.tmpl")
+		group, file := "client", "client.go"
+		switch client.Kind {
+		case "redis", "clickhouse":
+			group = client.Kind
+		case "sqlite":
+			group, file = "sqlite", "db.go"
 		}
-		dest := path.Join("internal/infra", client.Kind, "client.go")
+		src := path.Join("templates", group, file+".tmpl")
+		dest := path.Join("internal/infra", client.Kind, file)
 		if renderErr := renderFile(dir, src, dest, client); renderErr != nil {
 			return renderErr
 		}

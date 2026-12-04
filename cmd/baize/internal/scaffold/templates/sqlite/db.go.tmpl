@@ -1,0 +1,17 @@
+package sqlite
+
+import (
+	"context"
+
+	"github.com/bpcoder16/pixiu/infra/sqlitex"
+	"gorm.io/gorm"
+)
+[[range .Instances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] SQLite 实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.Prefix]]DB 返回绑定当前上下文的 [[.Name]] SQLite 会话。
+func [[.Prefix]]DB(ctx context.Context) *gorm.DB {
+	return sqlitex.Named([[.Prefix]]ResourceName).DB(ctx)
+}
+[[end]]

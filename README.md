@@ -54,6 +54,9 @@ baize new --resource mysql db-task
 # 分析任务，接入两个 ClickHouse 实例
 baize new --resource clickhouse:events --resource clickhouse:archive analytics
 
+# 使用默认 SQLite 内存库的一次性任务
+baize new --resource sqlite local-task
+
 # HTTP 服务，连接同名的 MySQL 和 Redis
 baize new --resource mysql:accounts --resource redis:accounts --service http user-service
 
@@ -64,10 +67,11 @@ baize new --resource mysql:orders --resource mysql:archive --service http --serv
 baize new --resource nats:events --service nats-consumer:events event-worker
 ```
 
-- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
+- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、SQLite、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
 - `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
 - 选择 MySQL 或 PostgreSQL 时生成相应的 `internal/infra/<类型>/db.go`，并生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个数据库实例提供带类型前缀的会话入口，例如 `mysql:orders` 对应 `repository.MySQLOrdersSessions()`，默认 PostgreSQL 实例对应 `repository.PostgreSQLDefaultSessions()`。选择 HTTP 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
 - 选择 ClickHouse 时生成 `internal/infra/clickhouse/client.go`。使用 `clickhouse.DefaultDB(ctx)` 读写默认实例，使用 `clickhouse.EventsDB(ctx)` 读写 `clickhouse:events`。通过 `clickhouse.DefaultClient()` 或 `clickhouse.EventsClient()` 获取共享客户端，跨批写入时调用客户端的 `CreateInBatches(ctx, rows, size)`。
+- 选择 SQLite 时生成 `internal/infra/sqlite/db.go`。默认实例使用 `sqlite.DefaultDB(ctx)`，`sqlite:cache` 使用 `sqlite.CacheDB(ctx)`。示例使用内存库，持久化时将 `dsn` 改为文件路径。生成的 Makefile 默认启用 CGO，需要 C 编译器，跨平台打包时需配置目标平台的 `CC`。
 - 选择 Redis 时生成 `internal/infra/redis/client.go`，启动清单引用该包中的资源名常量。默认实例通过 `redis.DefaultClient()` 访问，命名实例如 `redis:cache` 通过 `redis.CacheClient()` 访问。
 - 选择 NATS 时生成 `internal/infra/nats/client.go`。默认实例通过 `nats.DefaultClient()` 访问，命名实例如 `nats:events` 通过 `nats.EventsClient()` 访问。启动清单和消费服务引用该包中的资源名常量。
 - 选择 Elasticsearch 时生成 `internal/infra/elasticsearch/client.go`，默认实例通过 `elasticsearch.V7DefaultClient()`、`elasticsearch.V8DefaultClient()` 或 `elasticsearch.V9DefaultClient()` 访问。启动清单按主版本合并登记。注册名固定为 `<版本>-<实例名>`，配置文件固定为 `elasticsearch.<版本>-<实例名>.yaml`，例如 `elasticsearch-v7:default` 使用 `elasticsearch.v7-default.yaml`。
@@ -212,6 +216,14 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 ClickHouse 通过 `clickhouseboot.Instances("analytics")` 声明命名实例，在 `clickhouse.analytics.yaml` 的 `nodes` 中列出可处理相同读写请求的节点。每个实例共用一个连接池，`connOpenStrategy` 只影响新建连接时的节点选择，`compression` 可按协议配置压缩算法和等级。需要读写分离时，分别声明读、写实例，由业务选择。
 
 通过 `client := clickhousex.Named("analytics")` 借用客户端，使用 `client.DB(ctx)` 读写。跨批写入使用 `confirmed, err := client.CreateInBatches(ctx, rows, size)`，每批单独提交。直接用 GORM 拆批可能只写入最后一批。出错时，`confirmed` 只统计已确认提交的行数，重试前需核实出错批次是否已写入。
+
+### SQLite
+
+通过 `sqliteboot.Instances("default")` 声明实例，使用 `sqlitex.Named("default").DB(ctx)` 获取会话。脚手架提供的 `sqlite.DefaultDB(ctx)` 对应名为 `default` 的实例。连接池默认只有一条连接，事务回调内应继续使用传入的 `tx`，重新从连接池取连接可能一直等到超时。
+
+- 示例中的 `:memory:` 是**私有内存库**，仅允许一条连接。需要多条连接共享数据时，可使用 `file:cache?mode=memory&cache=shared` 并调大 `pool.maxOpenConns`。最后一条连接关闭时数据会消失，取消事务或事务超时也可能导致连接被丢弃。
+- 需要保留数据时，参考 [SQLite 配置示例](conf.example/sqlite.default.yaml) 切换到**文件库**。相对路径从进程工作目录解析，宿主需在资源初始化前创建父目录。建表或迁移可安排在 `Plan.Prepare` 阶段。
+- 驱动**等待写锁**时可能晚于请求的截止时间返回，请结合请求时限设置 `busyTimeout`。设为 `0s` 会沿用 DSN 或驱动设置。要关闭等待，可同时设置 `busyTimeout: "0s"` 和 `dsn: "file:./data/app.db?_timeout=0"`。
 
 ### 事务发件箱
 

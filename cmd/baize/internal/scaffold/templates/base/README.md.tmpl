@@ -12,7 +12,9 @@ cp -R conf.example conf
 [[end]]go run .
 ```
 
-[[if index .Features "http"]]HTTP 默认监听 127.0.0.1:8888。存活和就绪探针分别为 `/health`、`/ready`。在 `internal/http/router/v1.go` 中登记业务接口，操作的 Swag 注释使用 `@x-module-v1 true`。
+[[if index .Features "sqlite"]]SQLite 需要启用 CGO 并安装 C 编译器。通过 `internal/infra/sqlite/db.go` 中的实例函数获取会话。示例使用 `:memory:`，进程退出后数据丢失。需要持久化时，将对应配置的 `dsn` 改为数据库文件路径。
+
+[[end]][[if index .Features "http"]]HTTP 默认监听 127.0.0.1:8888。存活和就绪探针分别为 `/health`、`/ready`。在 `internal/http/router/v1.go` 中登记业务接口，操作的 Swag 注释使用 `@x-module-v1 true`。
 
 ```sh
 make openapi
@@ -42,4 +44,6 @@ make package-test
 ```
 
 部署包目标为 Linux amd64。输出目录为 `output/` 和 `output-test/`，部署时在包内准备 `conf/`。
+[[if index .Features "sqlite"]]Makefile 默认启用 CGO。跨平台打包时，需将 `CC` 设置为面向 Linux amd64 的 C 交叉编译器。
+[[end -]]
 [[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。[[else if .ServiceCalls]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[else]]使用 `./bin/[[.Name]]` 运行一次性任务。资源初始化和准备步骤完成后进程退出。[[end]]

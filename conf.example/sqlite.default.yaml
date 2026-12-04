@@ -1,16 +1,25 @@
 # 与 app.yaml 放在同一目录，文件名为 sqlite.<实例名>.yaml，实例名与代码声明一致。
 
-# 持久化时填写文件路径或 file: URI，相对路径从进程工作目录解析。
-dsn: ":memory:"    # 必填，:memory: 表示私有内存库
-journalMode: ""    # 日志模式，文件库可选 WAL，留空沿用 DSN 或驱动设置
-synchronous: ""    # 同步级别，如 NORMAL 或 FULL，留空沿用 DSN 或驱动设置
-busyTimeout: "5s"  # 等待数据库锁的时限，精度为毫秒
-foreignKeys: true  # 开启外键检查，省略时沿用 DSN 或驱动设置
+# dsn 必填。私有内存库仅用一条连接，多连接共享内存库可改用 "file:cache?mode=memory&cache=shared"。
+# 非空的 journalMode 和 synchronous 优先于 DSN，留空沿用 DSN 或驱动设置。
+dsn: ":memory:"
+journalMode: ""  # DELETE、TRUNCATE、PERSIST、MEMORY、WAL、OFF，内存库不能用 WAL
+synchronous: ""  # OFF、NORMAL、FULL、EXTRA
 
-# 私有内存库使用单连接，最后一个连接关闭时数据释放。
+# 持久化时用下面三行替换上面三行。先创建父目录，相对路径从进程工作目录解析。
+# dsn: "file:./data/app.db"
+# journalMode: "WAL"
+# synchronous: "NORMAL"
+
+# 锁等待时间须为整毫秒，正值覆盖 DSN。0s 沿用 DSN 或驱动设置。
+# 如需立即返回锁冲突，将 busyTimeout 设为 0s 并在 DSN 中指定 _timeout=0。
+busyTimeout: "5s"
+foreignKeys: true  # true 和 false 均覆盖 DSN，省略时沿用 DSN 或驱动设置
+
+# 所有内存库在最后一条连接关闭后都会丢失数据，不能设置定时回收。
 pool:
-  maxOpenConns: 1        # 最大连接数，私有内存库须为 1
-  maxIdleConns: 1        # 最大空闲连接数
+  maxOpenConns: 1        # 默认 1，私有内存库须为 1
+  maxIdleConns: 1        # 默认 1，不能超过 maxOpenConns
   connMaxLifetime: "0s"  # 连接最长使用时间，内存库须为 0s
   connMaxIdleTime: "0s"  # 连接最长空闲时间，内存库须为 0s
 
