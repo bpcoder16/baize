@@ -35,6 +35,7 @@ go mod edit -require="$module@$version"
 go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 [[ "$(./baize version)" == "baize $version" ]]
 ./baize new --resource mysql:orders --resource postgresql --resource redis --resource nats:events \
+    --resource clickhouse --resource clickhouse:events \
     --resource elasticsearch-v7 --resource elasticsearch-v8 --resource elasticsearch-v9 \
     --resource aliyunossx --resource aliyunstsx --resource aliyunesx \
     --service http --service cron --service nats-consumer:events --service realtime:con smoke-shop

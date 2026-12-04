@@ -51,6 +51,9 @@ go run .
 # 一次性任务，仅接入默认 MySQL 实例
 baize new --resource mysql db-task
 
+# 分析任务，接入两个 ClickHouse 实例
+baize new --resource clickhouse:events --resource clickhouse:archive analytics
+
 # HTTP 服务，连接同名的 MySQL 和 Redis
 baize new --resource mysql:accounts --resource redis:accounts --service http user-service
 
@@ -61,9 +64,10 @@ baize new --resource mysql:orders --resource mysql:archive --service http --serv
 baize new --resource nats:events --service nats-consumer:events event-worker
 ```
 
-- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
+- `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
 - `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
 - 选择 MySQL 或 PostgreSQL 时生成相应的 `internal/infra/<类型>/db.go`，并生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个数据库实例提供带类型前缀的会话入口，例如 `mysql:orders` 对应 `repository.MySQLOrdersSessions()`，默认 PostgreSQL 实例对应 `repository.PostgreSQLDefaultSessions()`。选择 HTTP 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
+- 选择 ClickHouse 时生成 `internal/infra/clickhouse/client.go`。默认实例通过 `clickhouse.DefaultClient()` 访问，`clickhouse:events` 对应 `clickhouse.EventsClient()`。使用客户端的 `DB(ctx)` 读写，跨批写入使用 `CreateInBatches(ctx, rows, size)`。
 - 选择 Redis 时生成 `internal/infra/redis/client.go`，启动清单引用该包中的资源名常量。默认实例通过 `redis.DefaultClient()` 访问，命名实例如 `redis:cache` 通过 `redis.CacheClient()` 访问。
 - 选择 NATS 时生成 `internal/infra/nats/client.go`。默认实例通过 `nats.DefaultClient()` 访问，命名实例如 `nats:events` 通过 `nats.EventsClient()` 访问。启动清单和消费服务引用该包中的资源名常量。
 - 选择 Elasticsearch 时生成 `internal/infra/elasticsearch/client.go`，默认实例通过 `elasticsearch.V7DefaultClient()`、`elasticsearch.V8DefaultClient()` 或 `elasticsearch.V9DefaultClient()` 访问。启动清单按主版本合并登记。注册名固定为 `<版本>-<实例名>`，配置文件固定为 `elasticsearch.<版本>-<实例名>.yaml`，例如 `elasticsearch-v7:default` 使用 `elasticsearch.v7-default.yaml`。

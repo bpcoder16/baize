@@ -132,6 +132,36 @@ func services() []baize.Service {
 			absent: []string{"internal/infra/mysql", "internal/infra/postgresql/.gitkeep"},
 		},
 		{
+			name:      "clickhouse only",
+			resources: []string{"clickhouse"},
+			files: map[string]string{
+				"bootstrap/resource.go": `clickhouseboot.Instances(clickhouse.DefaultResourceName)`,
+				"internal/infra/clickhouse/client.go": `func DefaultClient() *clickhousex.Client {
+	return clickhousex.Named(DefaultResourceName)
+}`,
+				"conf.example/clickhouse.default.yaml": "nodes:",
+			},
+			absent: []string{"internal/infra/clickhouse/db.go", "internal/repository/sessions.go"},
+		},
+		{
+			name:      "clickhouse multiple instances with mysql",
+			resources: []string{"clickhouse:events", "mysql", "clickhouse:archive"},
+			files: map[string]string{
+				"bootstrap/resource.go": `clickhouseboot.Instances(
+			clickhouse.EventsResourceName,
+			clickhouse.ArchiveResourceName,
+		),
+		mysqlboot.Instances(mysql.DefaultResourceName),`,
+				"internal/infra/clickhouse/client.go": `func ArchiveClient() *clickhousex.Client {
+	return clickhousex.Named(ArchiveResourceName)
+}`,
+				"conf.example/clickhouse.events.yaml":  "connOpenStrategy:",
+				"conf.example/clickhouse.archive.yaml": "nodes:",
+			},
+			sessions: []string{"func MySQLDefaultSessions() *gormx.Sessions"},
+			absent:   []string{"conf.example/clickhouse.default.yaml", "internal/infra/clickhouse/db.go"},
+		},
+		{
 			name:      "redis only",
 			resources: []string{"redis"},
 			files: map[string]string{
@@ -538,18 +568,9 @@ func TestElasticsearchDefaultClient(t *testing.T) {
 	}
 }
 
-func TestUnsupportedResources(t *testing.T) {
-	for _, resource := range []string{"clickhouse", "sqlite"} {
-		t.Run(resource, func(t *testing.T) {
-			if _, err := newProject(Options{Name: "shop", Resources: []string{resource}}); err == nil {
-				t.Errorf("accepted unsupported resource %q", resource)
-			}
-		})
-	}
-}
-
 func TestInvalidSelection(t *testing.T) {
 	for _, o := range []Options{
+		{Name: "app", Resources: []string{"sqlite"}},
 		{Name: "../escape"}, {Name: "control"}, {Name: "bad path"},
 		{Name: "Control"}, {Name: "SUPERVISE"}, {Name: "vendor"}, {Name: "go"}, {Name: "toolchain"},
 		{Name: "all"}, {Name: "std"}, {Name: "cmd"},

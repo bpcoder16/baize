@@ -29,7 +29,7 @@ type resourceSpec struct {
 	boot       string // 相对于 Baize bootstrap 的装配包路径。
 	sample     string // Baize conf.example 中的模板文件名，省略 .yaml 后缀。
 	TypeName   string // 客户端注释中的类型名，也是数据库会话入口的前缀。
-	ClientPath string // 相对于 Pixiu infra 的客户端包路径。数据库使用专用的会话模板。
+	ClientPath string // 相对于 Pixiu infra 的客户端包路径。留空时生成主从会话。
 }
 
 var resourceTypes = []resourceSpec{
@@ -37,6 +37,7 @@ var resourceTypes = []resourceSpec{
 	{"redis", "redis", "redisboot", "redis.default", "Redis", "redisx"},
 	{"nats", "nats", "natsboot", "nats.default", "NATS", "natsx"},
 	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL", ""},
+	{"clickhouse", "clickhouse", "clickhouseboot", "clickhouse.default", "ClickHouse", "clickhousex"},
 	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
 	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
 	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
