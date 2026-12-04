@@ -35,9 +35,7 @@ import (
 )
 
 func newProfilesClient(baseURL, appID, appSecret string) (*httpcall.Client, error) {
-    return appsign.NewClient("profiles", appID, appSecret, httpcall.OptResty(func(c *resty.Client) {
-        c.SetBaseURL(baseURL)
-    }))
+    return appsign.NewClient("profiles", appID, appSecret, httpcall.OptBaseURL(baseURL))
 }
 
 func postUsers(ctx context.Context, client *httpcall.Client, ids []int64) (*resty.Response, error) {
@@ -48,7 +46,7 @@ func postUsers(ctx context.Context, client *httpcall.Client, ids []int64) (*rest
 }
 ```
 
-`appsign.NewClient` 接受 Pixiu 的 `httpcall.Option`。Resty 用 `BaseURL` 解析相对路径，也可以直接传入绝对 URL。签名客户端使用 Resty 的 `PreRequestHook`，并将 3xx 响应直接返回给调用方。
+`appsign.NewClient` 接受 Pixiu 的 `httpcall.Option`。普通客户端只能通过 `httpcall.OptBaseURL` 设置基地址，未设置时请传入完整 URL。通过 `OptResty` 设置 `BaseURL` 或 `HostURL` 会导致构造失败。签名客户端使用 Resty 的 `PreRequestHook`，并将 3xx 响应直接返回给调用方。
 
 Pixiu `v1.0.0` 的普通客户端只尝试一次，需移除 `OptResty` 中的自定义重试配置。多节点下游可用 `httpcall.OptCluster` 配置节点并通过相对路径请求，符合切换条件时最多切换一次。切换节点或调用方重新创建请求时，签名钩子都会生成新的 nonce。要重发相同正文，请传入可重复序列化的值或 `[]byte`。Go 的 HTTP Transport 在复用连接遇到特定网络故障时，也可能透明重发 GET 等请求，此时沿用原签名。如果服务端已占用 nonce 但响应丢失，重发可能收到 401。
 

@@ -78,6 +78,13 @@ func TestSignedHTTPCall(t *testing.T) {
 	}
 }
 
+func TestSignedClientReturnsConfigError(t *testing.T) {
+	client, err := NewClient("profiles", "app", strings.Repeat("01", 32), httpcall.OptBaseURL("/relative"))
+	if err == nil || client != nil || !strings.Contains(err.Error(), "baseURL") {
+		t.Fatalf("应返回下游地址配置错误: client=%v err=%v", client, err)
+	}
+}
+
 func TestRejectInvalidCredentials(t *testing.T) {
 	key := strings.Repeat("01", 32)
 	for _, c := range []struct{ appID, secret string }{

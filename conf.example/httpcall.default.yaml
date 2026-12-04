@@ -1,0 +1,28 @@
+# 与 app.yaml 放在同一目录，文件名为 httpcall.<实例名>.yaml，实例名与代码声明一致。
+
+# 普通模式可填写带路径前缀的 HTTP(S) 地址。非空时同时配置 cluster 会导致启动失败。
+# 未设置 baseURL 和 cluster 时，业务请求需使用完整 URL。
+baseURL: "http://127.0.0.1:8080"
+timeout: "60s"  # 单次尝试上限，默认 60s。0s 关闭此上限，总时限由请求 context 控制
+
+logRequests: true     # 默认记录调用结果，关闭后仍统计请求级耗时
+logDetails: false     # 开启后记录完整 URL、请求和响应头及可读取的正文，不脱敏或截断
+propagateLogID: true  # 默认透传已有 logId，显式设置的 PIXIU-Log-Id 请求头优先
+
+# 每个实例独立使用连接池。省略的字段沿用 Resty 设置，以下数值为示例。
+pool:
+  maxIdleConns: 100        # 所有目标合计的最大空闲连接数，0 表示不限
+  maxIdleConnsPerHost: 10  # 每个目标的最大空闲连接数，0 使用 net/http 默认值
+  maxConnsPerHost: 50      # 每个目标的连接总数上限，0 表示不限
+  idleConnTimeout: "90s"   # 空闲连接超时，0s 表示不按空闲时间回收
+
+# 集群模式请删除上方 baseURL 并取消下列注释。请求使用相对路径，不跟随重定向。
+# 节点须能处理相同请求，主机和端口组合不能重复。单节点不切换、不探测。
+# cluster:
+#   baseURLs:
+#     - "http://127.0.0.1:8081"
+#     - "http://127.0.0.1:8082"
+#   disableRetry: false   # 默认允许所有方法最多切换一次节点，非幂等写入建议设为 true
+#   checkInterval: "60s"  # 已摘除节点的探测周期，默认 60s
+#   checkTimeout: "3s"    # 单次探测超时，默认 3s
+#   healthPath: "/health" # 留空使用 TCP 探测。填写时从主机根路径发起 GET，2xx 表示恢复

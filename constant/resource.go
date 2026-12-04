@@ -1,5 +1,8 @@
 package constant
 
+// ResourceHTTPCall 是命名 HTTP 下游客户端的资源类型和配置文件前缀。
+const ResourceHTTPCall = "httpcall"
+
 // ResourceMySQL 是命名 MySQL 资源的类型和配置文件前缀。
 const ResourceMySQL = "mysql"
 

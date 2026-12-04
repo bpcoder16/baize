@@ -206,6 +206,7 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 | 组件 | 配置与接入 |
 | --- | --- |
 | 数据库 | [MySQL](conf.example/mysql.default.yaml) · [PostgreSQL](conf.example/postgresql.default.yaml) · [ClickHouse](conf.example/clickhouse.default.yaml) · [SQLite](conf.example/sqlite.default.yaml)。SQLite 使用 CGO 驱动，构建时需要 C 编译器。 |
+| HTTP 下游客户端 | `httpcallboot.Instances("orders", "inventory")` 按名装配普通或多节点客户端。每个实例独享连接池和节点健康状态。[HTTP 下游配置](conf.example/httpcall.default.yaml) |
 | 迁表与种子数据 | MySQL 和 PostgreSQL 均可在 `Prepare` 阶段执行迁移。每次部署由一个进程开启迁移。使用种子数据时，指定范围内的行数与预期不符会触发该范围的删除与重新导入。[MySQL 迁移](conf.example/mysql-migrate.default.yaml) · [PostgreSQL 迁移](conf.example/postgresql-migrate.default.yaml) |
 | Redis 与业务锁 | `redisboot.PrepareLock(name, redisName, cfg)` 借用已声明的 Redis 实例。用于锁的连接须配置 `maxRetries: -1`，业务通过 `lockx.Named(name)` 取得执行器。[Redis 配置](conf.example/redis.default.yaml) |
 | NATS 与 JetStream | 一个命名连接可用于 Core 和 JetStream 发布。需要消费时，每个实例声明一个消费服务，在订阅配置中按名称绑定 Handler。[连接配置](conf.example/nats.default.yaml) · [订阅配置](conf.example/nats-register.default.yaml) |
@@ -217,6 +218,25 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 ClickHouse 通过 `clickhouseboot.Instances("analytics")` 声明命名实例，在 `clickhouse.analytics.yaml` 的 `nodes` 中列出可处理相同读写请求的节点。每个实例共用一个连接池，`connOpenStrategy` 只影响新建连接时的节点选择，`compression` 可按协议配置压缩算法和等级。需要读写分离时，分别声明读、写实例，由业务选择。
 
 通过 `client := clickhousex.Named("analytics")` 借用客户端，使用 `client.DB(ctx)` 读写。跨批写入使用 `confirmed, err := client.CreateInBatches(ctx, rows, size)`，每批单独提交。直接用 GORM 拆批可能只写入最后一批。出错时，`confirmed` 只统计已确认提交的行数，重试前需核实出错批次是否已写入。
+
+### HTTP 下游客户端
+
+从 `github.com/bpcoder16/baize/bootstrap/httpcallboot` 导入装配包，将 `httpcallboot.Instances("orders")` 加入 `Plan.Resources`。把[配置示例](conf.example/httpcall.default.yaml)复制为入口配置同目录下的 `httpcall.orders.yaml`。业务从 Pixiu 的 `infra/httpcall` 借用客户端，每次调用创建新请求。白泽在服务排空后统一停止健康探测并释放空闲连接。
+
+```go
+resp, err := httpcall.Named("orders").Request(ctx).
+    SetPathParam("id", id).Get("/orders/{id}")
+if err != nil {
+    return err
+}
+if !resp.IsSuccess() {
+    return fmt.Errorf("orders: HTTP %d", resp.StatusCode())
+}
+```
+
+- `baseURL` 非空时不能同时配置 `cluster`，否则启动报错。两者均未设置时，请求需传入完整 URL。集群模式配置 `cluster.baseURLs` 并使用相对路径。集群按请求轮询节点，不跟随重定向。
+- 多节点遇到传输故障或 HTTP 502、503、504 时，符合条件的请求最多切换一次。传输故障可触发节点摘除和恢复探测，单独收到上述状态码不会摘除节点。非幂等写入建议使用独立实例，设置 `cluster.disableRetry: true`。不要额外设置 Resty 重试。
+- `timeout` 默认限制每次尝试为 60 秒，整个调用的时限由请求 context 控制。白泽默认透传已有的 `PIXIU-Log-Id`，可用 `propagateLogID: false` 关闭。默认仅记录调用摘要，开启 `logDetails` 后请求和响应内容不会脱敏。
 
 ### SQLite
 

@@ -39,7 +39,7 @@ func NewClient(name, appID, appSecret string, opts ...httpcall.Option) (*httpcal
 		},
 	)
 	opts = slices.Concat([]httpcall.Option{httpcall.OptPropagateLogID(true)}, opts, []httpcall.Option{sign})
-	return httpcall.New(name, opts...), nil
+	return httpcall.New(name, opts...)
 }
 
 func signRequest(req *http.Request, appID string, mac *cryptox.HMACSHA256) error {
