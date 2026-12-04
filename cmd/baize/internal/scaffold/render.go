@@ -88,8 +88,8 @@ func (p *project) render(dir, baizeDir, version string) error {
 	}
 	for _, client := range p.clients {
 		src := "templates/client/client.go.tmpl"
-		if client.Kind == "redis" {
-			src = "templates/redis/client.go.tmpl"
+		if client.Kind == "redis" || client.Kind == "clickhouse" {
+			src = path.Join("templates", client.Kind, "client.go.tmpl")
 		}
 		dest := path.Join("internal/infra", client.Kind, "client.go")
 		if renderErr := renderFile(dir, src, dest, client); renderErr != nil {

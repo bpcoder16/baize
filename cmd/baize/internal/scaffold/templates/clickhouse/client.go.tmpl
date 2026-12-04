@@ -1,0 +1,22 @@
+package clickhouse
+
+import (
+	"context"
+
+	"github.com/bpcoder16/pixiu/infra/clickhousex"
+	"gorm.io/gorm"
+)
+[[range .Instances]]
+// [[.Prefix]]ResourceName 是启动时注册的 [[.Name]] ClickHouse 实例名。
+const [[.Prefix]]ResourceName = [[printf "%q" .Name]]
+
+// [[.ClientName]] 返回共享的 [[.Name]] ClickHouse 客户端。
+func [[.ClientName]]() *clickhousex.Client {
+	return clickhousex.Named([[.Prefix]]ResourceName)
+}
+
+// [[.Prefix]]DB 返回绑定当前上下文的 [[.Name]] ClickHouse 会话。
+func [[.Prefix]]DB(ctx context.Context) *gorm.DB {
+	return [[.ClientName]]().DB(ctx)
+}
+[[end]]

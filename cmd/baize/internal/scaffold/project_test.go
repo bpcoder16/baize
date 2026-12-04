@@ -138,6 +138,11 @@ func services() []baize.Service {
 				"bootstrap/resource.go": `clickhouseboot.Instances(clickhouse.DefaultResourceName)`,
 				"internal/infra/clickhouse/client.go": `func DefaultClient() *clickhousex.Client {
 	return clickhousex.Named(DefaultResourceName)
+}
+
+// DefaultDB 返回绑定当前上下文的 default ClickHouse 会话。
+func DefaultDB(ctx context.Context) *gorm.DB {
+	return DefaultClient().DB(ctx)
 }`,
 				"conf.example/clickhouse.default.yaml": "nodes:",
 			},
@@ -152,8 +157,8 @@ func services() []baize.Service {
 			clickhouse.ArchiveResourceName,
 		),
 		mysqlboot.Instances(mysql.DefaultResourceName),`,
-				"internal/infra/clickhouse/client.go": `func ArchiveClient() *clickhousex.Client {
-	return clickhousex.Named(ArchiveResourceName)
+				"internal/infra/clickhouse/client.go": `func ArchiveDB(ctx context.Context) *gorm.DB {
+	return ArchiveClient().DB(ctx)
 }`,
 				"conf.example/clickhouse.events.yaml":  "connOpenStrategy:",
 				"conf.example/clickhouse.archive.yaml": "nodes:",
