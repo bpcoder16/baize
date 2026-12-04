@@ -205,6 +205,10 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 | Elasticsearch | 按集群主版本导入 `bootstrap/elasticsearchboot/v7`、`v8` 或 `v9`，启动时校验版本。[连接配置](conf.example/elasticsearch.default.yaml) |
 | 阿里云 | 按需声明对象存储、临时凭据或 Elasticsearch 管理端客户端。每个 OSS 实例绑定一个 Bucket。[OSS](conf.example/aliyunossx.default.yaml) · [STS](conf.example/aliyunstsx.oss.yaml) · [ES 管理端](conf.example/aliyunesx.search-control.yaml) |
 
+ClickHouse 通过 `clickhouseboot.Instances("analytics")` 声明命名实例，在 `clickhouse.analytics.yaml` 的 `nodes` 中列出可处理相同读写请求的节点。每个实例共用一个连接池，`connOpenStrategy` 只影响新建连接时的节点选择，`compression` 可按协议配置压缩算法和等级。需要读写分离时，分别声明读、写实例，由业务选择。
+
+通过 `client := clickhousex.Named("analytics")` 借用客户端，使用 `client.DB(ctx)` 读写。跨批写入使用 `confirmed, err := client.CreateInBatches(ctx, rows, size)`，每批单独提交。直接用 GORM 拆批可能只写入最后一批。出错时，`confirmed` 只统计已确认提交的行数，重试前需核实出错批次是否已写入。
+
 ### 事务发件箱
 
 例如，创建订单后需要发布 `orders.created`。在写入订单的同一个数据库事务中调用 `outbox.EnqueueJetStreamTx`，事务回滚时消息也一起回滚。最外层事务提交后，可用 `outbox.SendJetStream` 主动投递，也可以交给 Cron 补偿。消费端应按业务事件做幂等处理。[事务内登记与提交后发送示例](service/outbox/doc.go)

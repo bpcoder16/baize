@@ -10,13 +10,11 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bpcoder16/pixiu/infra/httpcall"
 	"github.com/bpcoder16/pixiu/logit"
-	"github.com/go-resty/resty/v2"
 )
 
 func TestSignedHTTPCall(t *testing.T) {
@@ -33,43 +31,45 @@ func TestSignedHTTPCall(t *testing.T) {
 			start := time.Now().Unix()
 			nonces := make(chan string, 2)
 			key := strings.Repeat("ab", 32)
-			var attempts atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body, err := io.ReadAll(r.Body)
-				if err != nil || string(body) != tc.payload || r.RequestURI != target || r.Method != tc.method {
-					t.Errorf("unexpected wire request: %s %s %q, %v", r.Method, r.RequestURI, body, err)
+			handler := func(status int) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					body, err := io.ReadAll(r.Body)
+					if err != nil || string(body) != tc.payload || r.RequestURI != target || r.Method != tc.method {
+						t.Errorf("unexpected wire request: %s %s %q, %v", r.Method, r.RequestURI, body, err)
+					}
+					ts, nonce := r.Header.Get("X-Timestamp"), r.Header.Get("X-Nonce")
+					seconds, err := strconv.ParseInt(ts, 10, 64)
+					if err != nil || seconds < start || seconds > time.Now().Unix() {
+						t.Errorf("timestamp %q", ts)
+					}
+					rawNonce, err := hex.DecodeString(nonce)
+					if err != nil || len(rawNonce) != 16 {
+						t.Errorf("nonce %q", nonce)
+					}
+					rawKey, _ := hex.DecodeString(key)
+					mac := hmac.New(sha256.New, rawKey)
+					fmt.Fprintf(mac, "example\n%s\n%s\n%s\n%s\n%x", ts, nonce, r.Method, r.RequestURI, sha256.Sum256(body))
+					if r.Header.Get("X-App-Id") != "example" || r.Header.Get("X-Signature") != hex.EncodeToString(mac.Sum(nil)) {
+						t.Error("signature did not verify against received request")
+					}
+					nonces <- nonce
+					w.WriteHeader(status)
 				}
-				ts, nonce := r.Header.Get("X-Timestamp"), r.Header.Get("X-Nonce")
-				seconds, err := strconv.ParseInt(ts, 10, 64)
-				if err != nil || seconds < start || seconds > time.Now().Unix() {
-					t.Errorf("timestamp %q", ts)
-				}
-				rawNonce, err := hex.DecodeString(nonce)
-				if err != nil || len(rawNonce) != 16 {
-					t.Errorf("nonce %q", nonce)
-				}
-				rawKey, _ := hex.DecodeString(key)
-				mac := hmac.New(sha256.New, rawKey)
-				fmt.Fprintf(mac, "example\n%s\n%s\n%s\n%s\n%x", ts, nonce, r.Method, r.RequestURI, sha256.Sum256(body))
-				if r.Header.Get("X-App-Id") != "example" || r.Header.Get("X-Signature") != hex.EncodeToString(mac.Sum(nil)) {
-					t.Error("signature did not verify against received request")
-				}
-				nonces <- nonce
-				if attempts.Add(1) == 1 {
-					w.WriteHeader(http.StatusServiceUnavailable)
-				}
-			}))
-			defer server.Close()
-			client, err := NewClient("profiles", "example", key, httpcall.OptResty(func(c *resty.Client) {
-				c.SetBaseURL(server.URL).SetRetryCount(1).SetRetryWaitTime(time.Millisecond)
-				c.AddRetryCondition(func(r *resty.Response, _ error) bool { return r.StatusCode() == http.StatusServiceUnavailable })
+			}
+			primary := httptest.NewServer(handler(http.StatusServiceUnavailable))
+			defer primary.Close()
+			backup := httptest.NewServer(handler(http.StatusOK))
+			defer backup.Close()
+			client, err := NewClient("profiles", "example", key, httpcall.OptCluster(httpcall.ClusterConfig{
+				BaseURLs: []string{primary.URL, backup.URL},
 			}))
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer client.Close()
 			resp, err := client.Request(t.Context()).SetBody(tc.body).Execute(tc.method, target)
-			if err != nil || resp.StatusCode() != http.StatusOK || attempts.Load() != 2 {
-				t.Fatalf("response=%v err=%v attempts=%d", resp, err, attempts.Load())
+			if err != nil || resp.StatusCode() != http.StatusOK || len(nonces) != 2 {
+				t.Fatalf("response=%v err=%v attempts=%d", resp, err, len(nonces))
 			}
 			if <-nonces == <-nonces {
 				t.Error("retry reused the same nonce")

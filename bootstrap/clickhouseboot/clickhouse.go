@@ -1,4 +1,4 @@
-// Package clickhouseboot 按实例名装配 ClickHouse 主从连接池。
+// Package clickhouseboot 按实例名装配 ClickHouse 多节点连接池。
 // 将 clickhouseboot.Instances("default") 加入 bootstrap.Plan.Resources，
 // 在入口配置同目录提供 clickhouse.default.yaml，业务通过 clickhousex.Named("default") 借用客户端。
 package clickhouseboot
@@ -29,26 +29,68 @@ func open(_, name string, cfg *fileConfig) error {
 }
 
 type fileConfig struct {
-	Master         addressConfig       `mapstructure:"master"`
-	Slaves         []addressConfig     `mapstructure:"slaves"`
-	Database       string              `mapstructure:"database"`
-	Username       string              `mapstructure:"username"`
-	Password       string              `mapstructure:"password"`
-	Protocol       string              `mapstructure:"protocol"`
-	TLS            bool                `mapstructure:"tls"`
-	Settings       clickhouse.Settings `mapstructure:"settings"`
-	InitTimeout    time.Duration       `mapstructure:"initTimeout"`
-	DialTimeout    time.Duration       `mapstructure:"dialTimeout"`
-	ReadTimeout    time.Duration       `mapstructure:"readTimeout"`
-	Pool           clickhousex.Pool    `mapstructure:"pool"`
-	SlowThreshold  time.Duration       `mapstructure:"slowThreshold"`
-	LogSQL         *bool               `mapstructure:"logSQL"`
-	InterpolateSQL bool                `mapstructure:"interpolateSQL"`
+	Nodes            []clickhousex.Node           `mapstructure:"nodes"`
+	ConnOpenStrategy clickhousex.ConnOpenStrategy `mapstructure:"connOpenStrategy"`
+	Compression      *compressionConfig           `mapstructure:"compression"`
+	Database         string                       `mapstructure:"database"`
+	Username         string                       `mapstructure:"username"`
+	Password         string                       `mapstructure:"password"`
+	Protocol         string                       `mapstructure:"protocol"`
+	TLS              bool                         `mapstructure:"tls"`
+	Settings         clickhouse.Settings          `mapstructure:"settings"`
+	InitTimeout      time.Duration                `mapstructure:"initTimeout"`
+	DialTimeout      time.Duration                `mapstructure:"dialTimeout"`
+	ReadTimeout      time.Duration                `mapstructure:"readTimeout"`
+	Pool             clickhousex.Pool             `mapstructure:"pool"`
+	SlowThreshold    time.Duration                `mapstructure:"slowThreshold"`
+	LogSQL           *bool                        `mapstructure:"logSQL"`
+	InterpolateSQL   bool                         `mapstructure:"interpolateSQL"`
 }
 
-type addressConfig struct {
-	Host string `mapstructure:"host"`
-	Port int    `mapstructure:"port"`
+type compressionConfig struct {
+	Method string `mapstructure:"method"`
+	Level  int    `mapstructure:"level"`
+}
+
+func (cfg *compressionConfig) options(protocol clickhouse.Protocol) (*clickhouse.Compression, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	// 驱动对部分不支持的组合会静默忽略压缩，启动时提前指出配置错误。
+	var method clickhouse.CompressionMethod
+	minLevel, maxLevel := 0, 0
+	switch cfg.Method {
+	case "none":
+		method = clickhouse.CompressionNone
+	case "lz4":
+		method = clickhouse.CompressionLZ4
+	case "zstd":
+		method = clickhouse.CompressionZSTD
+		maxLevel = 22
+	case "lz4hc":
+		if protocol != clickhouse.Native {
+			return nil, fmt.Errorf("ClickHouse compression %q requires native protocol", cfg.Method)
+		}
+		method, maxLevel = clickhouse.CompressionLZ4HC, 12
+	case "gzip", "deflate", "br":
+		if protocol != clickhouse.HTTP {
+			return nil, fmt.Errorf("ClickHouse compression %q requires http protocol", cfg.Method)
+		}
+		switch cfg.Method {
+		case "gzip":
+			method, minLevel, maxLevel = clickhouse.CompressionGZIP, -2, 9
+		case "deflate":
+			method, minLevel, maxLevel = clickhouse.CompressionDeflate, -2, 9
+		case "br":
+			method, maxLevel = clickhouse.CompressionBrotli, 11
+		}
+	default:
+		return nil, fmt.Errorf("invalid ClickHouse compression method %q", cfg.Method)
+	}
+	if cfg.Level < minLevel || cfg.Level > maxLevel {
+		return nil, fmt.Errorf("invalid ClickHouse compression level %d for %s (expected %d..%d)", cfg.Level, cfg.Method, minLevel, maxLevel)
+	}
+	return &clickhouse.Compression{Method: method, Level: cfg.Level}, nil
 }
 
 func (cfg *fileConfig) clientConfig(name string) (clickhousex.Config, error) {
@@ -61,35 +103,32 @@ func (cfg *fileConfig) clientConfig(name string) (clickhousex.Config, error) {
 	default:
 		return clickhousex.Config{}, fmt.Errorf("invalid ClickHouse protocol %q (expected native or http)", cfg.Protocol)
 	}
-	endpoint := func(addr addressConfig) clickhousex.Endpoint {
-		ep := clickhousex.Endpoint{
-			Host:        addr.Host,
-			Port:        addr.Port,
-			Database:    cfg.Database,
-			Username:    cfg.Username,
-			Password:    cfg.Password,
-			Protocol:    protocol,
-			Settings:    cfg.Settings,
-			DialTimeout: cfg.DialTimeout,
-			ReadTimeout: cfg.ReadTimeout,
-			Pool:        cfg.Pool,
-		}
-		if cfg.TLS {
-			ep.TLS = &tls.Config{ServerName: addr.Host}
-		}
-		return ep
+	compression, err := cfg.Compression.options(protocol)
+	if err != nil {
+		return clickhousex.Config{}, err
 	}
-	slaves := make([]clickhousex.Endpoint, len(cfg.Slaves))
-	for i, addr := range cfg.Slaves {
-		slaves[i] = endpoint(addr)
+	var tlsConfig *tls.Config
+	if cfg.TLS {
+		// 由驱动使用实际连接的节点地址校验证书。
+		tlsConfig = &tls.Config{}
 	}
 	return clickhousex.Config{
-		Name:           name,
-		Master:         endpoint(cfg.Master),
-		Slaves:         slaves,
-		InitTimeout:    cfg.InitTimeout,
-		SlowThreshold:  cfg.SlowThreshold,
-		LogSQL:         cfg.LogSQL == nil || *cfg.LogSQL,
-		InterpolateSQL: cfg.InterpolateSQL,
+		Name:             name,
+		Nodes:            cfg.Nodes,
+		ConnOpenStrategy: cfg.ConnOpenStrategy,
+		Compression:      compression,
+		InitTimeout:      cfg.InitTimeout,
+		Database:         cfg.Database,
+		Username:         cfg.Username,
+		Password:         cfg.Password,
+		Protocol:         protocol,
+		TLS:              tlsConfig,
+		DialTimeout:      cfg.DialTimeout,
+		ReadTimeout:      cfg.ReadTimeout,
+		Settings:         cfg.Settings,
+		Pool:             cfg.Pool,
+		SlowThreshold:    cfg.SlowThreshold,
+		LogSQL:           cfg.LogSQL == nil || *cfg.LogSQL,
+		InterpolateSQL:   cfg.InterpolateSQL,
 	}, nil
 }

@@ -50,7 +50,7 @@ func postUsers(ctx context.Context, client *httpcall.Client, ids []int64) (*rest
 
 `appsign.NewClient` 接受 Pixiu 的 `httpcall.Option`。Resty 用 `BaseURL` 解析相对路径，也可以直接传入绝对 URL。签名客户端使用 Resty 的 `PreRequestHook`，并将 3xx 响应直接返回给调用方。
 
-Resty 默认关闭自动重试。启用后，每轮 Resty 尝试都会执行签名钩子，生成新的 nonce。要重发相同正文，请传入可重复序列化的值或 `[]byte`。Go 的 HTTP Transport 在复用连接遇到特定网络故障时，也可能透明重发 GET 等请求，此时沿用原签名。如果服务端已占用 nonce 但响应丢失，重发可能收到 401。
+Pixiu `v1.0.0` 的普通客户端只尝试一次，需移除 `OptResty` 中的自定义重试配置。多节点下游可用 `httpcall.OptCluster` 配置节点并通过相对路径请求，符合切换条件时最多切换一次。切换节点或调用方重新创建请求时，签名钩子都会生成新的 nonce。要重发相同正文，请传入可重复序列化的值或 `[]byte`。Go 的 HTTP Transport 在复用连接遇到特定网络故障时，也可能透明重发 GET 等请求，此时沿用原签名。如果服务端已占用 nonce 但响应丢失，重发可能收到 401。
 
 写操作需要重试时，同一笔业务在各次尝试中应使用相同的业务幂等键，例如将订单请求号放入已签名的正文。服务端应按该键去重，并将去重记录与业务变更原子提交。这样，首次操作成功但响应丢失时，使用新 nonce 的重试也只产生一次业务效果。
 

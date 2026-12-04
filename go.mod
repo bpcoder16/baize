@@ -3,21 +3,21 @@ module github.com/bpcoder16/baize
 go 1.27.3
 
 require (
-	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
 	github.com/alibabacloud-go/tea v1.5.4
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.1
-	github.com/bpcoder16/pixiu v0.3.4
+	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
+	github.com/bpcoder16/pixiu v1.0.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-co-op/gocron-redis-lock/v2 v2.2.1
 	github.com/go-co-op/gocron/v2 v2.23.2
 	github.com/go-resty/resty/v2 v2.17.2
-	github.com/go-sql-driver/mysql v1.10.2
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
-	github.com/redis/go-redis/v9 v9.24.0
+	github.com/redis/go-redis/v9 v9.24.1
 	github.com/swaggo/swag v1.16.6
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.63.0
