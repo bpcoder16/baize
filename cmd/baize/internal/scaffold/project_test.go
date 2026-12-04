@@ -140,9 +140,14 @@ func services() []baize.Service {
 	return sqlitex.Named(DefaultResourceName).DB(ctx)
 }`,
 				"conf.example/sqlite.default.yaml": `dsn: ":memory:"`,
+				"internal/model/entity/.gitkeep":   "",
 				"Makefile":                         "SERVICE_CGO_ENABLED ?= 1",
 			},
-			absent: []string{"internal/infra/sqlite/client.go", "internal/repository/sessions.go"},
+			sessions: []string{
+				"var sessionsForSQLiteDefault = gormx.NewSingleDBSessions(sqlite.DefaultDB)",
+				"func SQLiteDefaultSessions() *gormx.SingleDBSessions",
+			},
+			absent: []string{"internal/infra/sqlite/client.go"},
 		},
 		{
 			name:      "sqlite multiple instances with mysql",
@@ -159,8 +164,12 @@ func services() []baize.Service {
 				"conf.example/sqlite.cache.yaml":   `dsn: ":memory:"`,
 				"conf.example/sqlite.archive.yaml": `dsn: ":memory:"`,
 			},
-			sessions: []string{"func MySQLDefaultSessions() *gormx.Sessions"},
-			absent:   []string{"internal/infra/sqlite/client.go", "conf.example/sqlite.default.yaml"},
+			sessions: []string{
+				"func MySQLDefaultSessions() *gormx.Sessions",
+				"var sessionsForSQLiteCache = gormx.NewSingleDBSessions(sqlite.CacheDB)",
+				"var sessionsForSQLiteArchive = gormx.NewSingleDBSessions(sqlite.ArchiveDB)",
+			},
+			absent: []string{"internal/infra/sqlite/client.go", "conf.example/sqlite.default.yaml"},
 		},
 		{
 			name:      "clickhouse only",
@@ -176,8 +185,13 @@ func DefaultDB(ctx context.Context) *gorm.DB {
 	return DefaultClient().DB(ctx)
 }`,
 				"conf.example/clickhouse.default.yaml": "nodes:",
+				"internal/model/entity/.gitkeep":       "",
 			},
-			absent: []string{"internal/infra/clickhouse/db.go", "internal/repository/sessions.go"},
+			sessions: []string{
+				"var sessionsForClickHouseDefault = gormx.NewSingleDBSessions(clickhouse.DefaultDB)",
+				"func ClickHouseDefaultSessions() *gormx.SingleDBSessions",
+			},
+			absent: []string{"internal/infra/clickhouse/db.go"},
 		},
 		{
 			name:      "clickhouse multiple instances with mysql",
@@ -194,8 +208,22 @@ func DefaultDB(ctx context.Context) *gorm.DB {
 				"conf.example/clickhouse.events.yaml":  "connOpenStrategy:",
 				"conf.example/clickhouse.archive.yaml": "nodes:",
 			},
-			sessions: []string{"func MySQLDefaultSessions() *gormx.Sessions"},
-			absent:   []string{"conf.example/clickhouse.default.yaml", "internal/infra/clickhouse/db.go"},
+			sessions: []string{
+				"func MySQLDefaultSessions() *gormx.Sessions",
+				"var sessionsForClickHouseEvents = gormx.NewSingleDBSessions(clickhouse.EventsDB)",
+				"var sessionsForClickHouseArchive = gormx.NewSingleDBSessions(clickhouse.ArchiveDB)",
+			},
+			absent: []string{"conf.example/clickhouse.default.yaml", "internal/infra/clickhouse/db.go"},
+		},
+		{
+			name:      "all database types with the same instance name",
+			resources: []string{"mysql:events", "clickhouse:events", "sqlite:events", "postgresql:events"},
+			sessions: []string{
+				"func MySQLEventsSessions() *gormx.Sessions",
+				"func ClickHouseEventsSessions() *gormx.SingleDBSessions",
+				"func SQLiteEventsSessions() *gormx.SingleDBSessions",
+				"func PostgreSQLEventsSessions() *gormx.Sessions",
+			},
 		},
 		{
 			name:      "redis only",

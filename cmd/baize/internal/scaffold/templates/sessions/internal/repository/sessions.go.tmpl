@@ -6,10 +6,11 @@ import (
 	"github.com/bpcoder16/pixiu/infra/gormx"
 )
 [[range $database := .Databases]][[range .Instances]][[$prefix := print $database.TypeName .Prefix]]
-var sessionsFor[[$prefix]] = gormx.NewSessions([[$database.Kind]].[[.Prefix]]MasterDB, [[$database.Kind]].[[.Prefix]]SlaveDB)
-
+[[if $database.SingleDB]]var sessionsFor[[$prefix]] = gormx.NewSingleDBSessions([[$database.Kind]].[[.Prefix]]DB)
+[[else]]var sessionsFor[[$prefix]] = gormx.NewSessions([[$database.Kind]].[[.Prefix]]MasterDB, [[$database.Kind]].[[.Prefix]]SlaveDB)
+[[end]]
 // [[$prefix]]Sessions 返回 [[.Name]] [[$database.TypeName]] 实例的会话入口。建立会话时才使用连接池。
-func [[$prefix]]Sessions() *gormx.Sessions {
+func [[$prefix]]Sessions() *gormx.[[if $database.SingleDB]]SingleDBSessions[[else]]Sessions[[end]] {
 	return sessionsFor[[$prefix]]
 }
 [[end]][[end]]

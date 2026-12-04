@@ -37,6 +37,8 @@ go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 ./baize new --resource sqlite --resource sqlite:cache smoke-sqlite
 (
     cd smoke-sqlite
+    # 空白工程的 main 尚未引用仓储包，单独编译以验证生成的会话入口。
+    go build ./internal/repository
     # 本机运行一次性任务，验证 CGO 驱动能打开两个内存库。
     make build-release GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)"
     cp -R conf.example conf

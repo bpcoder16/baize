@@ -29,7 +29,7 @@ type resourceSpec struct {
 	boot       string // 相对于 Baize bootstrap 的装配包路径。
 	sample     string // Baize conf.example 中的模板文件名，省略 .yaml 后缀。
 	TypeName   string // 客户端注释中的类型名，也是数据库会话入口的前缀。
-	ClientPath string // 相对于 Pixiu infra 的客户端包路径。留空时生成主从会话。
+	ClientPath string // 相对于 Pixiu infra 的客户端包路径。留空时使用数据库模板并生成仓储会话。
 }
 
 var resourceTypes = []resourceSpec{
@@ -37,8 +37,8 @@ var resourceTypes = []resourceSpec{
 	{"redis", "redis", "redisboot", "redis.default", "Redis", "redisx"},
 	{"nats", "nats", "natsboot", "nats.default", "NATS", "natsx"},
 	{"postgresql", "postgresql", "postgresqlboot", "postgresql.default", "PostgreSQL", ""},
-	{"clickhouse", "clickhouse", "clickhouseboot", "clickhouse.default", "ClickHouse", "clickhousex"},
-	{"sqlite", "sqlite", "sqliteboot", "sqlite.default", "SQLite", "sqlitex"},
+	{"clickhouse", "clickhouse", "clickhouseboot", "clickhouse.default", "ClickHouse", ""},
+	{"sqlite", "sqlite", "sqliteboot", "sqlite.default", "SQLite", ""},
 	{"elasticsearch-v7", "elasticsearch", "elasticsearchboot/v7", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
 	{"elasticsearch-v8", "elasticsearch", "elasticsearchboot/v8", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
 	{"elasticsearch-v9", "elasticsearch", "elasticsearchboot/v9", "elasticsearch.default", "Elasticsearch", "elasticsearchx"},
@@ -53,6 +53,10 @@ type resourceInstances struct {
 }
 
 func (r resourceInstances) ClientPackage() string { return path.Base(r.ClientPath) }
+
+func (r resourceInstances) SingleDB() bool {
+	return r.Kind == "clickhouse" || r.Kind == "sqlite"
+}
 
 // serviceSpec 定义 CLI 支持的服务类型及其参数校验规则。
 type serviceSpec struct {

@@ -76,8 +76,16 @@ func (p *project) render(dir, baizeDir, version string) error {
 		return renderErr
 	}
 	for _, database := range p.Databases {
-		dest := path.Join("internal/infra", database.Kind, "db.go")
-		if renderErr := renderFile(dir, "templates/database/db.go.tmpl", dest, database); renderErr != nil {
+		group, file := "database", "db.go"
+		switch database.Kind {
+		case "clickhouse":
+			group, file = "clickhouse", "client.go"
+		case "sqlite":
+			group = "sqlite"
+		}
+		src := path.Join("templates", group, file+".tmpl")
+		dest := path.Join("internal/infra", database.Kind, file)
+		if renderErr := renderFile(dir, src, dest, database); renderErr != nil {
 			return renderErr
 		}
 	}
@@ -87,15 +95,11 @@ func (p *project) render(dir, baizeDir, version string) error {
 		}
 	}
 	for _, client := range p.clients {
-		group, file := "client", "client.go"
-		switch client.Kind {
-		case "redis", "clickhouse":
-			group = client.Kind
-		case "sqlite":
-			group, file = "sqlite", "db.go"
+		src := "templates/client/client.go.tmpl"
+		if client.Kind == "redis" {
+			src = "templates/redis/client.go.tmpl"
 		}
-		src := path.Join("templates", group, file+".tmpl")
-		dest := path.Join("internal/infra", client.Kind, file)
+		dest := path.Join("internal/infra", client.Kind, "client.go")
 		if renderErr := renderFile(dir, src, dest, client); renderErr != nil {
 			return renderErr
 		}
