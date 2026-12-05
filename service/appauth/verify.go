@@ -73,29 +73,24 @@ func (v *verifier) verify(r *http.Request, permission string, now int64) (creden
 	var zero credentials
 	headers := r.Header
 	// 四个签名头都未提供时视为缺少凭证；提供了部分头或同一头有多个值时视为凭证无效。
-	present := false
-	for _, name := range []string{appsigv1.AppIDHeader, appsigv1.TimestampHeader, appsigv1.NonceHeader, appsigv1.SignatureHeader} {
-		values := headers.Values(name)
-		if len(values) > 1 {
-			return zero, httpauth.ErrInvalidCredentials
-		}
-		present = present || len(values) == 1
-	}
-	if !present {
+	ids := headers.Values(appsigv1.AppIDHeader)
+	stamps := headers.Values(appsigv1.TimestampHeader)
+	nonces := headers.Values(appsigv1.NonceHeader)
+	sigs := headers.Values(appsigv1.SignatureHeader)
+	if len(ids)+len(stamps)+len(nonces)+len(sigs) == 0 {
 		return zero, httpauth.ErrMissingCredentials
 	}
-	id := headers.Get(appsigv1.AppIDHeader)
-	stamp := headers.Get(appsigv1.TimestampHeader)
-	nonce := headers.Get(appsigv1.NonceHeader)
-	sig := headers.Get(appsigv1.SignatureHeader)
+	if len(ids) != 1 || len(stamps) != 1 || len(nonces) != 1 || len(sigs) != 1 {
+		return zero, httpauth.ErrInvalidCredentials
+	}
+	id, stamp, nonce, sig := ids[0], stamps[0], nonces[0], sigs[0]
 	c, known := v.clients[id]
 	ts, err := strconv.ParseInt(stamp, 10, 64)
 	creds := credentials{appID: id, nonce: nonce, timestamp: ts}
 	if !known || err != nil || strconv.FormatInt(ts, 10) != stamp || !creds.fresh(now) {
 		return zero, httpauth.ErrInvalidCredentials
 	}
-	signature := lowerHex(sig, sha256.Size)
-	if signature == nil || lowerHex(nonce, 16) == nil || r.Method == http.MethodConnect ||
+	if !lowerHex(sig, sha256.Size) || !lowerHex(nonce, 16) || r.Method == http.MethodConnect ||
 		!strings.HasPrefix(r.RequestURI, "/") || r.RequestURI != r.URL.RequestURI() {
 		return zero, httpauth.ErrInvalidCredentials
 	}
@@ -103,9 +98,16 @@ func (v *verifier) verify(r *http.Request, permission string, now int64) (creden
 		return zero, ErrBodyTooLarge
 	}
 	var body []byte
-	if r.Body != nil {
+	if r.Body != nil && r.Body != http.NoBody {
 		limited := http.MaxBytesReader(nil, r.Body, v.maxBodyBytes)
-		body, err = io.ReadAll(limited)
+		// 声明长度仅用于预分配，限制提前占用的内存，仍按实际读到的字节执行上限。
+		if r.ContentLength >= bytes.MinRead && r.ContentLength <= 64<<10 {
+			buf := bytes.NewBuffer(make([]byte, 0, r.ContentLength+bytes.MinRead))
+			_, err = buf.ReadFrom(limited)
+			body = buf.Bytes()
+		} else {
+			body, err = io.ReadAll(limited)
+		}
 		_ = limited.Close()
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return zero, ErrBodyTooLarge
@@ -114,24 +116,32 @@ func (v *verifier) verify(r *http.Request, permission string, now int64) (creden
 			return zero, fmt.Errorf("%w: read request body: %w", httpauth.ErrInvalidCredentials, err)
 		}
 	}
+	var signature [sha256.Size]byte
+	_, _ = hex.Decode(signature[:], []byte(sig)) // 长度和字符集已由 lowerHex 校验。
 	bodyHash := sha256.Sum256(body)
-	if !c.mac.Verify(appsigv1.Message(id, stamp, nonce, r.Method, r.RequestURI, bodyHash[:]), signature) {
+	if !c.mac.Verify(appsigv1.Message(id, stamp, nonce, r.Method, r.RequestURI, bodyHash[:]), signature[:]) {
 		return zero, httpauth.ErrInvalidCredentials
 	}
 	if !c.permissions[permission] {
 		return zero, ErrForbidden
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
+	if len(body) == 0 {
+		r.Body = http.NoBody
+	} else {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	return creds, nil
 }
 
-func lowerHex(s string, size int) []byte {
-	if len(s) != size*2 || strings.ToLower(s) != s {
-		return nil
+func lowerHex(s string, size int) bool {
+	if len(s) != size*2 {
+		return false
 	}
-	b, err := hex.DecodeString(s)
-	if err != nil {
-		return nil
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
 	}
-	return b
+	return true
 }

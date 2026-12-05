@@ -96,7 +96,7 @@ type recordEntity interface {
 	mysqloss.Record | pgoss.Record
 }
 
-// 用方言实体读写，使列名和默认值与迁表一致。批量插入成功后回填主键和时间。
+// 用方言实体写入，使列名和默认值与迁表一致。批量插入成功后回填主键和时间。
 func createRecords[T recordEntity](db *gorm.DB, records []model.Record, now time.Time) error {
 	rows := make([]T, len(records))
 	for i, record := range records {
@@ -119,39 +119,65 @@ func createRecords[T recordEntity](db *gorm.DB, records []model.Record, now time
 
 // Find 按 ID 用客户端的从库会话查询上传记录。查不到的 ID 省略。
 func (r *Store) Find(ctx context.Context, ids []uint64) ([]model.Record, error) {
-	return r.find(ctx, ids, r.client.SlaveDB)
+	return readIDs[model.Record](ctx, r.table, ids, r.client.SlaveDB, "")
 }
 
 // FindOnMaster 按 ID 从主库读取上传记录。查不到的 ID 省略。
 func (r *Store) FindOnMaster(ctx context.Context, ids []uint64) ([]model.Record, error) {
-	return r.find(ctx, ids, r.client.MasterDB)
+	return readIDs[model.Record](ctx, r.table, ids, r.client.MasterDB, "")
 }
 
-func (r *Store) find(ctx context.Context, ids []uint64, session func(context.Context) *gorm.DB) ([]model.Record, error) {
+// CompletedScenes 在从库读取成功记录的场景名，每条命中记录返回一个值。
+func (r *Store) CompletedScenes(ctx context.Context, ids []uint64) ([]string, error) {
 	if len(ids) == 0 {
-		return []model.Record{}, nil
+		return []string{}, nil
+	}
+	db := r.client.SlaveDB(ctx)
+	if db == nil {
+		return nil, errors.New("oss: read database session required")
+	}
+	scenes := make([]string, 0, len(ids))
+	err := tableSession(db, r.table).Where("id IN ? AND status = ?", ids, model.Success).Pluck("scene", &scenes).Error
+	if err != nil {
+		return nil, err
+	}
+	return scenes, nil
+}
+
+// FindObjects 在从库读取生成地址所需的对象信息，按需带回水印 Key。
+func (r *Store) FindObjects(ctx context.Context, ids []uint64, watermark bool) ([]model.ObjectRef, error) {
+	return readIDs[model.ObjectRef](ctx, r.table, ids, r.client.SlaveDB, objectColumns(watermark))
+}
+
+// FindObjectsOnMaster 从主库读取刚写入的对象信息，按需带回水印 Key。
+func (r *Store) FindObjectsOnMaster(ctx context.Context, ids []uint64, watermark bool) ([]model.ObjectRef, error) {
+	return readIDs[model.ObjectRef](ctx, r.table, ids, r.client.MasterDB, objectColumns(watermark))
+}
+
+func objectColumns(watermark bool) string {
+	if watermark {
+		return "id, bucket_type, object_key, watermark_object_key"
+	}
+	return "id, bucket_type, object_key"
+}
+
+func readIDs[T any](ctx context.Context, table string, ids []uint64, session func(context.Context) *gorm.DB, columns string) ([]T, error) {
+	if len(ids) == 0 {
+		return []T{}, nil
 	}
 	db := session(ctx)
 	if db == nil {
 		return nil, errors.New("oss: read database session required")
 	}
-	query := tableSession(db, r.table).Where("id IN ?", ids)
-	if r.backend == constant.PostgreSQL {
-		return findRecords[pgoss.Record](query)
+	query := tableSession(db, table).Where("id IN ?", ids)
+	if columns != "" {
+		query = query.Select(columns)
 	}
-	return findRecords[mysqloss.Record](query)
-}
-
-func findRecords[T recordEntity](query *gorm.DB) ([]model.Record, error) {
-	var rows []T
+	rows := make([]T, 0, len(ids))
 	if err := query.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	records := make([]model.Record, len(rows))
-	for i := range rows {
-		records[i] = model.Record(rows[i])
-	}
-	return records, nil
+	return rows, nil
 }
 
 // Confirm 将已核对的记录整批标为成功，任一记录在核对后发生变化则回滚。

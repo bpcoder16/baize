@@ -60,3 +60,24 @@ func TestJetStreamTaskValidatesHeaderNames(t *testing.T) {
 		t.Fatalf("合法的 Header 名和可由 SDK 规范化的值应当通过: %v", err)
 	}
 }
+
+func TestSubjectBoundaries(t *testing.T) {
+	for _, subject := range []string{"", ".a", "a.", "a..b", "a\x00b", "a\u3000b", "a.>", "a\xff", "a.*"} {
+		if err := validateSubject(subject); !errors.Is(err, ErrInvalidArgument) {
+			t.Errorf("应拒绝 %q, 得到 %v", subject, err)
+		}
+	}
+	for _, subject := range []string{"orders.created", "订单.已创建", "a.\uFFFD"} {
+		if err := validateSubject(subject); err != nil {
+			t.Errorf("应接受 %q, 得到 %v", subject, err)
+		}
+	}
+}
+
+func BenchmarkSubject(b *testing.B) {
+	for b.Loop() {
+		if err := validateSubject("orders.payment.completed.v1"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

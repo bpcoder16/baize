@@ -279,11 +279,11 @@ plan := bootstrap.Plan{
 
 **一张 Outbox 表可以向多个 JetStream Stream 投递，同一 Stream 的 Outbox 消息必须来自同一张表。** Baize 使用表内任务 ID 作为 `Nats-Msg-Id`，同一个 Stream 下的不同 Subject 共用去重窗口。两张表生成相同 ID 时，后一条业务消息可能被当作重复消息确认。[JetStream 发布约定](service/outbox/nats/doc.go)
 
-使用同一张表的副本应配置相同的发布目标。下线目标前，先停止向它登记消息，等该目标的待发任务清空后再移除。
+`ResourceNames` 中的 NATS 实例名不要重复填写，首项为默认发布目标。启动时会按声明顺序逐项探测。使用同一张表的副本应配置相同的发布目标。下线目标前，先停止向它登记消息，等该目标的待发任务清空后再移除。
 
 ### OSS 上传
 
-需要应用内的文件上传时，使用 `ossboot.Prepare` 装配数据库、OSS 和 STS 客户端。应用校验用户身份及记录归属，`CreateToken` 按场景签发上传凭据。客户端直传后调用 `Confirm`，服务从主库读取记录、核对 OSS 对象并整批更新状态。需要写入后立即生成访问地址时，可使用 `DisplayURLMapOnMaster` 或 `OriginURLMapOnMaster`。[场景配置](conf.example/baize.oss.yaml) · [从授权到确认的完整流程](docs/oss-upload-integration.md)
+需要应用内的文件上传时，使用 `ossboot.Prepare` 装配数据库、OSS 和 STS 客户端。应用校验用户身份及记录归属，`CreateToken` 按场景签发上传凭据。客户端直传后调用 `Confirm`，服务先从主库检查整批记录，再按每批最多 8 个并发核对 OSS 对象，全部成功后才在事务内更新。需要写入后立即生成访问地址时，可使用 `DisplayURLMapOnMaster` 或 `OriginURLMapOnMaster`。[场景配置](conf.example/baize.oss.yaml) · [从授权到确认的完整流程](docs/oss-upload-integration.md)
 
 ## 开发与许可证
 

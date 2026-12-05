@@ -53,12 +53,8 @@ func (p Page[T]) BuildURL(ownerID string, req T) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// 每次复制 URL，仅修改本次生成结果的查询串。
-	page := *s.pageURL
-	query := page.Query()
-	query.Set("s", token)
-	page.RawQuery = query.Encode()
-	link := page.String()
+	// 协议、密钥 ID 和 URL 安全的密文均无需额外转义。
+	link := s.pageURL.prefix + token + s.pageURL.suffix
 	if len(link) > maxURLBytes {
 		return "", ErrURLTooLong
 	}

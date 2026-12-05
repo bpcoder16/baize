@@ -37,7 +37,9 @@ type Locker struct {
 	client      *redis.Client
 	ttl         time.Duration
 	waitTimeout time.Duration
-	interval    time.Duration
+	ttlMillis   int64
+	minDelay    time.Duration
+	jitterRange int64
 }
 
 type lock struct {
@@ -88,32 +90,51 @@ func New(client *redisx.Client, cfg Config) (*Locker, error) {
 	if rdb.Options().MaxRetries != 0 {
 		return nil, errors.New("redislock: create redisx client with MaxRetries=-1")
 	}
+	spread := cfg.RetryInterval / 5
+	// TTL 已为正，先减一再进位，最大 Duration 也不会溢出。
 	return &Locker{
 		client:      rdb,
 		ttl:         cfg.TTL,
 		waitTimeout: cfg.WaitTimeout,
-		interval:    cfg.RetryInterval,
+		ttlMillis:   int64((cfg.TTL-1)/time.Millisecond) + 1,
+		minDelay:    cfg.RetryInterval - spread,
+		jitterRange: int64(spread) + 1,
 	}, nil
+}
+
+func (l *Locker) validate(ctx context.Context) error {
+	if l == nil || l.client == nil {
+		return errors.New("redislock: uninitialized locker")
+	}
+	if ctx == nil {
+		return errors.New("redislock: nil context")
+	}
+	return nil
+}
+
+func (l *Locker) validateSingle(ctx context.Context, key string) error {
+	if err := l.validate(ctx); err != nil {
+		return err
+	}
+	if strings.TrimSpace(key) == "" {
+		return errors.New("redislock: empty key")
+	}
+	return nil
 }
 
 // Lock 等待获取，直至成功、ctx 取消或 WaitTimeout 到达；不保证公平顺序。
 // 仅明确竞争失败时重试，下游错误与不确定结果立即返回。
 // 先前竞争等待不消耗最终成功尝试的 TTL；等待期间不占用 Redis 连接。
 func (l *Locker) Lock(ctx context.Context, key string) (lockx.Lock, error) {
-	if l == nil || l.client == nil {
-		return nil, errors.New("redislock: uninitialized locker")
-	}
-	if ctx == nil {
-		return nil, errors.New("redislock: nil context")
+	if err := l.validateSingle(ctx, key); err != nil {
+		return nil, err
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, l.waitTimeout)
 	defer cancel()
-	// 等待下限和随机偏移范围只依赖固定配置，每次获取计算一次即可。
-	spread := l.interval / 5
-	minDelay := l.interval - spread
-	jitterRange := int64(spread) + 1
+	var timer *time.Timer
+	keys := []string{key}
 	for {
-		h, acquired, err := l.TryLock(waitCtx, key)
+		h, acquired, err := l.tryLock(waitCtx, time.Now(), keys)
 		if err != nil {
 			return nil, fmt.Errorf("redislock: lock: %w", err)
 		}
@@ -121,8 +142,12 @@ func (l *Locker) Lock(ctx context.Context, key string) (lockx.Lock, error) {
 			return h, nil
 		}
 		// 只在确认竞争后等待；80%~100% 抖动避免同步抢锁，计算不溢出。
-		delay := minDelay + time.Duration(randmath.Int64N(jitterRange))
-		timer := time.NewTimer(delay)
+		delay := l.minDelay + time.Duration(randmath.Int64N(l.jitterRange))
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
 		select {
 		case <-waitCtx.Done():
 			timer.Stop()
@@ -137,54 +162,28 @@ func (l *Locker) Lock(ctx context.Context, key string) (lockx.Lock, error) {
 // key 原样使用，配置的 TTL 向上取整到毫秒；租期不从返回时重新起算。
 // 已确认成功但因取消或超时无法交付时，使用独立的 1 秒预算尽力释放。
 func (l *Locker) TryLock(ctx context.Context, key string) (lockx.Lock, bool, error) {
-	return l.tryLock(ctx, []string{key})
+	start := time.Now()
+	if err := l.validateSingle(ctx, key); err != nil {
+		return nil, false, err
+	}
+	return l.tryLock(ctx, start, []string{key})
 }
 
-// tryLock 统一单 key 和批量获取的租期与清理流程，只在命令层区分数量。
-func (l *Locker) tryLock(ctx context.Context, keys []string) (lockx.Lock, bool, error) {
-	start := time.Now()
-	if l == nil || l.client == nil {
-		return nil, false, errors.New("redislock: uninitialized locker")
-	}
-	if ctx == nil {
-		return nil, false, errors.New("redislock: nil context")
-	}
-	if len(keys) == 0 {
-		return nil, false, errors.New("redislock: empty keys")
-	}
-	var unique []string
-	if len(keys) == 1 {
-		if strings.TrimSpace(keys[0]) == "" {
-			return nil, false, errors.New("redislock: empty key")
-		}
-		// 单 key 不创建去重 map，仍需快照以免调用方修改切片影响释放。
-		unique = []string{keys[0]}
-	} else {
-		unique = make([]string, 0, len(keys))
-		seen := make(map[string]struct{}, len(keys))
-		for _, key := range keys {
-			if strings.TrimSpace(key) == "" {
-				return nil, false, errors.New("redislock: empty key")
-			}
-			if _, exists := seen[key]; !exists {
-				seen[key] = struct{}{}
-				unique = append(unique, key)
-			}
-		}
-	}
+// keys 已去重且独立于调用方，获取成功后由锁句柄持有，供解锁使用。
+func (l *Locker) tryLock(ctx context.Context, start time.Time, keys []string) (lockx.Lock, bool, error) {
 	deadline := start.Add(l.ttl)
-	attemptCtx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
+	// 等待或请求期限更短时可直接复用，避免每轮竞争都派生子上下文。
+	attemptCtx := ctx
+	if parent, ok := ctx.Deadline(); !ok || deadline.Before(parent) {
+		var cancel context.CancelFunc
+		attemptCtx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
 	if err := lockctx.Err(attemptCtx); err != nil {
 		return nil, false, fmt.Errorf("redislock: try lock: %w", err)
 	}
-	// 用商和余数进位，不先做 Duration 加法；最大正 Duration 也不会溢出。
-	milliseconds := int64(l.ttl / time.Millisecond)
-	if l.ttl%time.Millisecond != 0 {
-		milliseconds++
-	}
 	token := rand.Text()
-	acquired, err := l.acquire(attemptCtx, unique, token, milliseconds)
+	acquired, err := l.acquire(attemptCtx, keys, token)
 	if err != nil {
 		return nil, false, fmt.Errorf("redislock: try lock: %w", errors.Join(err, lockctx.Err(attemptCtx)))
 	}
@@ -192,7 +191,7 @@ func (l *Locker) tryLock(ctx context.Context, keys []string) (lockx.Lock, bool, 
 	if acquired {
 		held = &lock{
 			client:   l.client,
-			keys:     unique,
+			keys:     keys,
 			token:    token,
 			deadline: deadline,
 		}
@@ -214,9 +213,9 @@ func (l *Locker) tryLock(ctx context.Context, keys []string) (lockx.Lock, bool, 
 }
 
 // acquire 将两种原子命令归一成成功、竞争、错误，绝不逐个获取多 key。
-func (l *Locker) acquire(ctx context.Context, keys []string, token string, milliseconds int64) (bool, error) {
+func (l *Locker) acquire(ctx context.Context, keys []string, token string) (bool, error) {
 	if len(keys) == 1 {
-		result, err := l.client.Do(ctx, "SET", keys[0], token, "NX", "PX", milliseconds).Text()
+		result, err := l.client.Do(ctx, "SET", keys[0], token, "NX", "PX", l.ttlMillis).Text()
 		if errors.Is(err, redis.Nil) {
 			return false, nil
 		}
@@ -228,7 +227,7 @@ func (l *Locker) acquire(ctx context.Context, keys []string, token string, milli
 		}
 		return true, nil
 	}
-	result, err := l.client.Eval(ctx, acquireManyScript, keys, token, milliseconds).Int64()
+	result, err := l.client.Eval(ctx, acquireManyScript, keys, token, l.ttlMillis).Int64()
 	if err != nil {
 		return false, err
 	}

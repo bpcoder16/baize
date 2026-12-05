@@ -3,7 +3,6 @@ package share
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -39,7 +38,7 @@ type envelope struct {
 
 // 发布后只读，单次签发或打开始终使用同一份注册表和密钥配置。
 type service struct {
-	pageURL     *url.URL
+	pageURL     *pageTemplate
 	activeKeyID string
 	keys        map[string]*cryptox.AESGCM
 	pages       map[string]Registration

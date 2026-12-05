@@ -36,7 +36,7 @@ func Load(file string, pages ...Registration) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	var pageURL *url.URL
+	var pageURL *pageTemplate
 	if cfg.PageURL != nil {
 		pageURL, err = parsePageURL(*cfg.PageURL)
 		if err != nil {
@@ -85,7 +85,11 @@ func Load(file string, pages ...Registration) (func() error, error) {
 	}, nil
 }
 
-func parsePageURL(raw string) (*url.URL, error) {
+type pageTemplate struct {
+	prefix, suffix string
+}
+
+func parsePageURL(raw string) (*pageTemplate, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.Contains(raw, "#") {
 		return nil, errors.New("share: pageURL requires an absolute HTTPS URL without credentials or fragment")
@@ -100,7 +104,11 @@ func parsePageURL(raw string) (*url.URL, error) {
 	if err != nil || query.Has("s") {
 		return nil, errors.New("share: invalid pageURL query or reserved parameter s")
 	}
-	return u, nil
+	// 保留 Values.Encode 的排序和转义。拼上 & 后，首项与中间项都能按完整参数名定位。
+	query.Set("s", "")
+	u.RawQuery = query.Encode()
+	_, suffix, _ := strings.Cut("&"+u.RawQuery, "&s=")
+	return &pageTemplate{prefix: strings.TrimSuffix(u.String(), suffix), suffix: suffix}, nil
 }
 
 func (cfg *config) loadKeys() (map[string]*cryptox.AESGCM, error) {

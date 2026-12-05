@@ -21,7 +21,7 @@ import (
 func TestRunPlan(t *testing.T) {
 	mode := os.Getenv("BAIZE_TEST_PLAN")
 	if mode == "" {
-		for _, mode := range []string{"once", "disabled", "serve", "cancel-resource-group", "cancel-prepare", "before-error", "after-error", "after-nil", "prepare-error", "build-error", "invalid-service", "unexpected-exit", "timeout"} {
+		for _, mode := range []string{"once", "log-error", "disabled", "serve", "cancel-resource-group", "cancel-prepare", "before-error", "after-error", "after-nil", "prepare-error", "build-error", "invalid-service", "unexpected-exit", "timeout"} {
 			t.Run(mode, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 				defer cancel()
@@ -43,6 +43,17 @@ func TestRunPlan(t *testing.T) {
 	}
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "log-error" {
+		if err := os.WriteFile("log", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := bootstrap.Run(t.Context(), path, bootstrap.Plan{})
+		var pathErr *os.PathError
+		if !errors.As(err, &pathErr) || !strings.Contains(err.Error(), "info.log") {
+			t.Fatalf("日志打开失败应保留目标路径和文件系统错误，得到 %v", err)
+		}
+		return
 	}
 	var mu sync.Mutex
 	var events []string

@@ -47,7 +47,7 @@ var (
 	k2 = testKey{id: "k2", fill: 2}
 )
 
-func configFile(t *testing.T, active string, keys ...testKey) string {
+func configFile(t testing.TB, active string, keys ...testKey) string {
 	t.Helper()
 	cfg := "pageURL: 'https://[2001:db8::1]:65535/share?lang=zh'\nactiveKeyID: " + active + "\nkeys:\n"
 	for _, k := range keys {
@@ -61,7 +61,7 @@ func configFile(t *testing.T, active string, keys ...testKey) string {
 	return path
 }
 
-func activate(t *testing.T, file string, registrations ...share.Registration) func() {
+func activate(t testing.TB, file string, registrations ...share.Registration) func() {
 	t.Helper()
 	release, err := share.Load(file, registrations...)
 	if err != nil {
@@ -454,5 +454,42 @@ func TestFullURLBudgetIncludesFixedQuery(t *testing.T) {
 			t.Fatalf("Build with fixed query for URL size %d: %v", size, err)
 		}
 		release()
+	}
+}
+
+func TestBuildURLPreservesFixedQuery(t *testing.T) {
+	path := configFile(t, "k1", k1)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", "?z=x%26s%3D&a=b+c&a=%2B&xs=1", "?z=s%3D"} {
+		cfg := bytes.Replace(data, []byte("?lang=zh"), []byte(raw), 1)
+		if err := os.WriteFile(path, cfg, 0600); err != nil {
+			t.Fatal(err)
+		}
+		stop := activate(t, path, product.Register(func(*gin.Context, productRequest) {}))
+		link, err := product.BuildURL("owner", productRequest{ProductID: "sku"})
+		stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := url.ParseQuery(strings.TrimPrefix(raw, "?"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.Set("s", tokenFrom(t, link))
+		if link != "https://[2001:db8::1]:65535/share?"+q.Encode() {
+			t.Fatalf("固定参数或排序变化 %q", link)
+		}
+	}
+}
+
+func BenchmarkBuildURL(b *testing.B) {
+	activate(b, configFile(b, "k1", k1), product.Register(func(*gin.Context, productRequest) {}))
+	for b.Loop() {
+		if _, err := product.BuildURL("owner", productRequest{ProductID: "sku"}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

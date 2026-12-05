@@ -27,7 +27,7 @@ import (
 type JetStreamConfig struct {
 	Backend         constant.Backend
 	DatabaseName    string
-	ResourceNames   []string
+	ResourceNames   []string // NATS 实例名不得重复，首项为默认发布目标。
 	CronTaskEvery   time.Duration
 	CronTaskTimeout time.Duration
 }

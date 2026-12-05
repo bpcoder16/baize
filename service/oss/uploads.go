@@ -34,9 +34,10 @@ var (
 
 // Uploads 管理上传记录和命名桶。服务就绪后可供三端并发使用。
 type Uploads struct {
-	config  Config
-	store   *repo.Store
-	buckets bucketServices
+	config              Config
+	store               *repo.Store
+	buckets             bucketServices
+	maxDirectUploadSize int64
 }
 
 // BucketClients 指定公有桶和私有桶的客户端，未配置的桶字段留空。
@@ -102,10 +103,13 @@ func NewUploads(store *repo.Store, buckets *UploadBuckets) (*Uploads, error) {
 	if store == nil || buckets == nil || buckets.config == nil {
 		return nil, errors.New("oss: upload store and bound buckets required")
 	}
+	cfg := *buckets.config
+	cfg.PublicBucketCDN = strings.TrimRight(cfg.PublicBucketCDN, "/")
 	return &Uploads{
-		config:  *buckets.config,
-		store:   store,
-		buckets: buckets.services,
+		config:              cfg,
+		maxDirectUploadSize: cfg.MaxDirectUploadSize(),
+		store:               store,
+		buckets:             buckets.services,
 	}, nil
 }
 
@@ -143,16 +147,16 @@ func (s *Uploads) AllCompleted(ctx context.Context, scene string, ids []uint64) 
 			uniqueIDs = append(uniqueIDs, id)
 		}
 	}
-	records, err := s.store.Find(ctx, uniqueIDs)
+	scenes, err := s.store.CompletedScenes(ctx, uniqueIDs)
 	if err != nil {
 		return false, err
 	}
-	if len(records) != len(uniqueIDs) {
+	if len(scenes) != len(uniqueIDs) {
 		return false, nil
 	}
 	sceneKey := strings.ToLower(scene)
-	for _, record := range records {
-		if record.Status != model.Success || strings.ToLower(record.Scene) != sceneKey {
+	for _, name := range scenes {
+		if strings.ToLower(name) != sceneKey {
 			return false, nil
 		}
 	}
@@ -163,26 +167,26 @@ func (s *Uploads) AllCompleted(ctx context.Context, scene string, ids []uint64) 
 // 空输入返回空 map，缺失的 ID 跳过，待确认记录也生成地址。查询或生成地址失败时返回 nil 和错误。
 // 宿主负责访问授权，需要校验上传状态和场景时可先调用 AllCompleted。
 func (s *Uploads) DisplayURLMap(ctx context.Context, ids []uint64) (map[uint64]string, error) {
-	return s.urlMap(ctx, ids, true, s.store.Find)
+	return s.urlMap(ctx, ids, true, s.store.FindObjects)
 }
 
 // OriginURLMap 按 ID 查询从库中的上传记录并返回原始对象地址。批量查询和错误处理规则同 [Uploads.DisplayURLMap]。
 func (s *Uploads) OriginURLMap(ctx context.Context, ids []uint64) (map[uint64]string, error) {
-	return s.urlMap(ctx, ids, false, s.store.Find)
+	return s.urlMap(ctx, ids, false, s.store.FindObjects)
 }
 
 // DisplayURLMapOnMaster 从主库读取上传记录并返回展示地址，地址生成规则同 [Uploads.DisplayURLMap]。
 func (s *Uploads) DisplayURLMapOnMaster(ctx context.Context, ids []uint64) (map[uint64]string, error) {
-	return s.urlMap(ctx, ids, true, s.store.FindOnMaster)
+	return s.urlMap(ctx, ids, true, s.store.FindObjectsOnMaster)
 }
 
 // OriginURLMapOnMaster 从主库读取上传记录并返回原始对象地址，地址生成规则同 [Uploads.OriginURLMap]。
 func (s *Uploads) OriginURLMapOnMaster(ctx context.Context, ids []uint64) (map[uint64]string, error) {
-	return s.urlMap(ctx, ids, false, s.store.FindOnMaster)
+	return s.urlMap(ctx, ids, false, s.store.FindObjectsOnMaster)
 }
 
-func (s *Uploads) urlMap(ctx context.Context, ids []uint64, preferWatermark bool, find func(context.Context, []uint64) ([]model.Record, error)) (map[uint64]string, error) {
-	records, err := find(ctx, ids)
+func (s *Uploads) urlMap(ctx context.Context, ids []uint64, preferWatermark bool, find func(context.Context, []uint64, bool) ([]model.ObjectRef, error)) (map[uint64]string, error) {
+	records, err := find(ctx, ids, preferWatermark)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +211,7 @@ func (s *Uploads) objectURL(ctx context.Context, bucketType, key string) (string
 			return "", errors.New("oss: publicBucketCDN is required for public downloads")
 		}
 		object := url.URL{Path: "/" + key}
-		return strings.TrimRight(s.config.PublicBucketCDN, "/") + object.EscapedPath(), nil
+		return s.config.PublicBucketCDN + object.EscapedPath(), nil
 	}
 	bucket, err := s.buckets.lookup(bucketType)
 	if err != nil {
@@ -217,7 +221,7 @@ func (s *Uploads) objectURL(ctx context.Context, bucketType, key string) (string
 }
 
 // MaxDirectUploadSize 返回表单解析时使用的全局文件上限。
-func (s *Uploads) MaxDirectUploadSize() int64 { return s.config.MaxDirectUploadSize() }
+func (s *Uploads) MaxDirectUploadSize() int64 { return s.maxDirectUploadSize }
 
 func (s *Uploads) lookupScene(name string) (Scene, bool) {
 	// 大小写转换可能改变字节数，先检查调用方传入的原始名称。

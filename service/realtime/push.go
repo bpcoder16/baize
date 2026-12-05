@@ -164,10 +164,11 @@ func (s *Server) deliver(ctx context.Context, target pushTarget, msg PushMessage
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return result, ctxErr
 	}
-	if target.kind != allTargets && strings.TrimSpace(target.id) == "" {
-		return result, ErrInvalidMessage
-	}
-	if target.kind == topicTarget && (!validID(target.namespace) || !validID(target.id)) {
+	if target.kind == topicTarget {
+		if !validID(target.namespace) || !validID(target.id) {
+			return result, ErrInvalidMessage
+		}
+	} else if target.kind != allTargets && strings.TrimSpace(target.id) == "" {
 		return result, ErrInvalidMessage
 	}
 	s.pushMu.Lock()
@@ -192,7 +193,7 @@ func (s *Server) deliver(ctx context.Context, target pushTarget, msg PushMessage
 		frame *websocketx.PreparedMessage
 		err   error
 	}
-	frames := make(map[string]encoded, 2)
+	var jsonFrame, pbFrame encoded
 	for i, session := range matches {
 		halted := ctx.Err()
 		if halted == nil && s.canceled.Load() {
@@ -206,14 +207,16 @@ func (s *Server) deliver(ctx context.Context, target pushTarget, msg PushMessage
 			break
 		}
 		key := session.Subprotocol()
-		entry, ok := frames[key]
-		if !ok {
+		entry := &pbFrame
+		if key == SubprotocolJSON {
+			entry = &jsonFrame
+		}
+		if entry.frame == nil && entry.err == nil {
 			wire, encodeErr := encodeValidatedEnvelope(key, out, s.config.Transport.MaxSendBytes)
 			if encodeErr == nil {
 				entry.frame, encodeErr = s.endpoint.Prepare(wire)
 			}
 			entry.err = encodeErr
-			frames[key] = entry
 		}
 		sendErr := entry.err
 		if sendErr == nil {

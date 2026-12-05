@@ -49,10 +49,14 @@ func (w *Worker) Send(ctx context.Context, id int64) error {
 	if ctx == nil || id <= 0 {
 		return ErrInvalidArgument
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	// 仓储在取主库会话前统一检查取消状态。
 	taskErr, storageErr := w.send(ctx, id, nil)
+	if taskErr == nil {
+		return storageErr
+	}
+	if storageErr == nil {
+		return taskErr
+	}
 	return errors.Join(taskErr, storageErr)
 }
 
@@ -64,7 +68,7 @@ func (w *Worker) SendAsync(id int64) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := w.Send(ctx, id); err != nil {
+		if err := w.Send(ctx, id); err != nil && logit.ErrorEnabled(ctx) {
 			// Send 的读取或加锁阶段也可能失败，异步调用须保留这些返回错误。
 			logit.Error(ctx, "OutboxAsyncFailed", logit.Int64("task_id", id), logit.Str("err", outboxerr.ErrorText(err)))
 		}
@@ -115,7 +119,7 @@ func (w *Worker) RetryPending(ctx context.Context, batchSize int) error {
 	}
 	// 空队列以及本轮有单条任务失败时，也要清理历史记录。
 	if ctx.Err() == nil {
-		if err := w.store.CleanFinished(ctx, w.handlerType, min(batchSize, 500)); err != nil {
+		if err := w.store.CleanFinished(ctx, w.handlerType, min(batchSize, 500)); err != nil && logit.ErrorEnabled(ctx) {
 			logit.Error(ctx, "OutboxCleanupFailed", logit.Str("err", outboxerr.ErrorText(err)))
 		}
 	}
@@ -127,7 +131,8 @@ func (w *Worker) RetryPending(ctx context.Context, batchSize int) error {
 
 // send 让发布与结果回写共用行锁，存储错误单独返回给补偿扫描。
 func (w *Worker) send(ctx context.Context, id int64, pendingType *constant.OutboxHandlerType) (error, error) {
-	var fields []logit.Field
+	var state constant.OutboxStatus
+	var attempt, durationMS int64
 	taskErr, storageErr := w.store.WithLockedRecord(ctx, id, pendingType, func(row model.Record) (repo.Update, error) {
 		// 主动发送按 ID 加锁，终态任务也必须核对类型。
 		if row.HandlerType != w.handlerType {
@@ -155,33 +160,47 @@ func (w *Worker) send(ctx context.Context, id int64, pendingType *constant.Outbo
 			ResourceName: row.ResourceName,
 			Payload:      row.Payload,
 		})
-		state := constant.OutboxSucceeded
+		state = constant.OutboxSucceeded
 		if errors.Is(err, ErrInvalidResource) {
 			state = constant.OutboxFailed
 		} else if err != nil {
 			state = constant.OutboxPending
 		}
-		fields = []logit.Field{
-			logit.Int64("task_id", id),
-			logit.Str("handler_type", string(row.HandlerType)),
-			logit.Int64("attempt", row.Attempts+1),
-			logit.Int64("duration_ms", time.Since(begin).Milliseconds()),
-			logit.Str("status", string(state)),
-		}
+		attempt = row.Attempts + 1
+		durationMS = time.Since(begin).Milliseconds()
 		return repo.Update{Status: state, Attempted: true}, err
 	})
-	if fields != nil {
+	// 提交失败会改变日志级别，等事务结束后再决定是否构造字段。
+	if state == "" {
+		return taskErr, storageErr
+	}
+	level, event := logit.InfoLevel, "OutboxAttempt"
+	if storageErr != nil {
+		level, event = logit.ErrorLevel, "OutboxWriteFailed"
+	} else if taskErr != nil {
+		level = logit.ErrorLevel
+	}
+	logger := logit.LoggerFromContext(ctx)
+	if logger.Enabled(level) {
+		count := 5
+		if level == logit.ErrorLevel {
+			count = 7
+		}
+		fields := make([]logit.Field, 0, count)
+		fields = append(fields,
+			logit.Int64("task_id", id),
+			logit.Str("handler_type", string(w.handlerType)),
+			logit.Int64("attempt", attempt),
+			logit.Int64("duration_ms", durationMS),
+			logit.Str("status", string(state)),
+		)
 		if taskErr != nil {
 			fields = append(fields, logit.Str("err", outboxerr.ErrorText(taskErr)))
 		}
-		switch {
-		case storageErr != nil:
-			logit.Error(ctx, "OutboxWriteFailed", append(fields, logit.Str("write_error", storageErr.Error()))...)
-		case taskErr != nil:
-			logit.Error(ctx, "OutboxAttempt", fields...)
-		default:
-			logit.Info(ctx, "OutboxAttempt", fields...)
+		if storageErr != nil {
+			fields = append(fields, logit.Str("write_error", storageErr.Error()))
 		}
+		logger.Output(ctx, level, 0, event, fields...)
 	}
 	return taskErr, storageErr
 }

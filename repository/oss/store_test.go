@@ -22,6 +22,7 @@ func TestStoreUsesEntityColumns(t *testing.T) {
 			db := testdb.Open(t, backend)
 			db.NowFunc = func() time.Time { return time.Unix(0, 0) }
 			db.NamingStrategy = schema.NamingStrategy{NoLowerCase: true}
+			db.QueryFields = true
 			cfg := repo.StoreConfig{Backend: backend, Client: testdb.Client{Primary: db}}
 			ctx := t.Context()
 			store, err := repo.Open(ctx, cfg)

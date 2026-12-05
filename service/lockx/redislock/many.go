@@ -2,6 +2,9 @@ package redislock
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"time"
 
 	"github.com/bpcoder16/baize/service/lockx"
 )
@@ -70,5 +73,26 @@ return removed
 // 已确认成功但取消或超时时独立限时清理；不确定结果返回错误并依靠 TTL 回收。
 // 不支持 Redis Cluster 跨槽获取。
 func (l *Locker) TryLockMany(ctx context.Context, keys []string) (lockx.Lock, bool, error) {
-	return l.tryLock(ctx, keys)
+	if len(keys) == 1 {
+		return l.TryLock(ctx, keys[0])
+	}
+	start := time.Now()
+	if err := l.validate(ctx); err != nil {
+		return nil, false, err
+	}
+	if len(keys) == 0 {
+		return nil, false, errors.New("redislock: empty keys")
+	}
+	unique := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			return nil, false, errors.New("redislock: empty key")
+		}
+		if _, exists := seen[key]; !exists {
+			seen[key] = struct{}{}
+			unique = append(unique, key)
+		}
+	}
+	return l.tryLock(ctx, start, unique)
 }

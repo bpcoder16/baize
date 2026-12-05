@@ -104,6 +104,10 @@ func decodeJSON(data []byte) (*Message, error) {
 	}, nil
 }
 
+func validProblem(problem *Error) bool {
+	return validID(problem.Code) && len(problem.Message) <= 1024 && utf8.ValidString(problem.Message)
+}
+
 func validateOutgoing(message Outgoing) error {
 	if !validID(message.Type) {
 		return ErrInvalidMessage
@@ -119,8 +123,7 @@ func validateOutgoing(message Outgoing) error {
 	if hasData == (message.Error != nil) {
 		return ErrInvalidMessage
 	}
-	if message.Error != nil && (!validID(message.Error.Code) ||
-		len(message.Error.Message) > 1024 || !utf8.ValidString(message.Error.Message)) {
+	if message.Error != nil && !validProblem(message.Error) {
 		return ErrInvalidMessage
 	}
 	return nil

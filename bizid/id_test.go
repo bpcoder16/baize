@@ -99,3 +99,15 @@ func TestGenerate(t *testing.T) {
 		})
 	})
 }
+
+func BenchmarkGenerate(b *testing.B) {
+	err := env.Init(env.Config{AppName: "bizid-bench", RunMode: env.RunModeTest, TimeLocation: "Asia/Shanghai", ConfigDirPath: b.TempDir(), LocalIP: "127.0.0.1"})
+	if err != nil && err != env.ErrAlreadyInitialized {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := bizid.Generate("PD"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

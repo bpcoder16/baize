@@ -20,8 +20,10 @@ func TestLockWaitsWithoutConsumingSuccessfulLease(t *testing.T) {
 		if strings.EqualFold(args[0], "EVAL") {
 			return ":0\r\n"
 		}
-		if calls.Add(1) == 1 {
-			firstAttempt = time.Now()
+		if n := calls.Add(1); n <= 3 {
+			if n == 1 {
+				firstAttempt = time.Now()
+			}
 			return "$-1\r\n"
 		}
 		successfulAttempt = time.Now()
@@ -31,14 +33,14 @@ func TestLockWaitsWithoutConsumingSuccessfulLease(t *testing.T) {
 	locker, err := New(client, Config{
 		TTL:           ttl,
 		WaitTimeout:   time.Second,
-		RetryInterval: 50 * time.Millisecond,
+		RetryInterval: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var blocking lockx.Locker = locker
 	h, err := blocking.Lock(context.Background(), "key")
-	if err != nil || h == nil || calls.Load() != 2 {
+	if err != nil || h == nil || calls.Load() != 4 {
 		t.Fatalf("应在竞争后获取: handle=%v err=%v calls=%d", h, err, calls.Load())
 	}
 	deadline, finite := h.Deadline()

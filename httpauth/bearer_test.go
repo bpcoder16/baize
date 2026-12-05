@@ -90,3 +90,14 @@ func TestBearerWithRealmRejectsInvalidHeaderBytes(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkBearerToken(b *testing.B) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.Az09-._~+/==")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := httpauth.BearerToken(r); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

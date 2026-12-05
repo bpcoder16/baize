@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
-	"strings"
 
 	"github.com/bpcoder16/pixiu/cryptox"
 )
@@ -37,5 +36,11 @@ func NewMAC(appID, appSecret string) (*cryptox.HMACSHA256, error) {
 
 // Message 使用原始请求目标和正文的 SHA-256 摘要构造签名原文。
 func Message(appID, timestamp, nonce, method, target string, bodySHA256 []byte) []byte {
-	return []byte(strings.Join([]string{appID, timestamp, nonce, method, target, hex.EncodeToString(bodySHA256)}, "\n"))
+	// 五个分隔符和十六进制摘要一并预留，避免中间字符串。
+	msg := make([]byte, 0, len(appID)+len(timestamp)+len(nonce)+len(method)+len(target)+5+hex.EncodedLen(len(bodySHA256)))
+	for _, field := range [...]string{appID, timestamp, nonce, method, target} {
+		msg = append(msg, field...)
+		msg = append(msg, '\n')
+	}
+	return hex.AppendEncode(msg, bodySHA256)
 }

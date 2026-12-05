@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/bpcoder16/pixiu/infra/env"
@@ -17,7 +18,10 @@ func Generate(prefix string) (string, error) {
 		return "", fmt.Errorf("generate ID random suffix: %w", err)
 	}
 	now := time.Now().In(env.TimeLocation())
-	timestamp := now.Format("060102150405")
-	millisecond := now.Nanosecond() / int(time.Millisecond)
-	return fmt.Sprintf("%s%s%03d%04d", prefix, timestamp, millisecond, number.Int64()), nil
+	// 毫秒和随机尾号合成七位十进制数，前置 1 后取末七位保留前导零。
+	var buf [20]byte
+	stamp := now.AppendFormat(buf[:0], "060102150405")
+	ms := now.Nanosecond() / int(time.Millisecond)
+	digits := strconv.AppendInt(stamp, 10_000_000+int64(ms)*10_000+number.Int64(), 10)
+	return prefix + string(stamp) + string(digits[len(stamp)+1:]), nil
 }

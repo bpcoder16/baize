@@ -28,8 +28,5 @@ func TryDoMany(ctx context.Context, locker TryManyLocker, keys []string, fn func
 
 // TryDoMany 通过绑定的 Backend 整批获取，沿用包级 TryDoMany 的执行与清理语义。
 func (e *Executor) TryDoMany(ctx context.Context, keys []string, fn func(context.Context) error) (bool, error) {
-	if e == nil || e.backend == nil {
-		return false, errors.New("lockx: uninitialized executor")
-	}
-	return TryDoMany(ctx, e.backend, keys, fn)
+	return TryDoMany(ctx, e.locker(), keys, fn)
 }

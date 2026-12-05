@@ -37,19 +37,21 @@ func New(backend Backend) (*Executor, error) {
 	return &Executor{backend: backend}, nil
 }
 
+// nil 和零值执行器共用包级入口的后端检查。
+func (e *Executor) locker() Backend {
+	if e == nil {
+		return nil
+	}
+	return e.backend
+}
+
 // Do 等待获取锁，同步执行 fn 并释放；沿用包级 Do 的期限、错误与 panic 语义。
 func (e *Executor) Do(ctx context.Context, key string, fn func(context.Context) error) error {
-	if e == nil || e.backend == nil {
-		return errors.New("lockx: uninitialized executor")
-	}
-	return Do(ctx, e.backend, key, fn)
+	return Do(ctx, e.locker(), key, fn)
 }
 
 // TryDo 只尝试一次；竞争失败返回 false、nil，executed 只表示是否进入过 fn。
 // 其余语义沿用包级 TryDo；执行器名称不参与 key 的构造。
 func (e *Executor) TryDo(ctx context.Context, key string, fn func(context.Context) error) (bool, error) {
-	if e == nil || e.backend == nil {
-		return false, errors.New("lockx: uninitialized executor")
-	}
-	return TryDo(ctx, e.backend, key, fn)
+	return TryDo(ctx, e.locker(), key, fn)
 }

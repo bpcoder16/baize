@@ -211,3 +211,18 @@ func TestInvalidConfigurationFailsAtConstruction(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkOptionalGuest(b *testing.B) {
+	guard := ginauth.New("app", httpauth.Bearer(func(context.Context, string) (httpauth.Principal, error) {
+		b.Fatal("游客不应触发验证器")
+		return httpauth.Principal{}, nil
+	}), nil)
+	router := gin.New()
+	router.GET("/", guard.Optional())
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	b.ReportAllocs()
+	for b.Loop() {
+		router.ServeHTTP(w, r)
+	}
+}

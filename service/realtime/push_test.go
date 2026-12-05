@@ -146,6 +146,31 @@ func awaitTargets(t testing.TB, s *Server, count int) {
 	}
 }
 
+// 无命中时不编码，单连接时在编码后返回，隔离写队列和网络开销。
+func BenchmarkPushTarget(b *testing.B) {
+	cfg := baseConfig()
+	cfg.Transport.MaxSendBytes = 1
+	s, h := startTestServer(b, cfg)
+	dial(b, h, SubprotocolProtobuf)
+	awaitTargets(b, s, 1)
+	msg := PushMessage{Type: "notice", Data: &emptypb.Empty{}}
+	b.Run("Offline", func(b *testing.B) {
+		for b.Loop() {
+			if got, err := s.PushToDevice(b.Context(), "offline", msg); err != nil || got != (PushResult{}) {
+				b.Fatalf("离线推送: %+v %v", got, err)
+			}
+		}
+	})
+	b.Run("Single", func(b *testing.B) {
+		for b.Loop() {
+			got, err := s.Broadcast(b.Context(), msg)
+			if !errors.Is(err, websocketx.ErrMessageTooLarge) || got != (PushResult{Matched: 1, Failed: 1}) {
+				b.Fatalf("单连接编码: %+v %v", got, err)
+			}
+		}
+	})
+}
+
 // 让两种协议完成信封编码后在帧大小检查处返回，隔离网络写入和排队耗时。
 func BenchmarkPushDualProtocolEncoding(b *testing.B) {
 	cfg := baseConfig()

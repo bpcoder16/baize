@@ -145,6 +145,9 @@ func UnmarshalPushCommand(data []byte, newData func(string) proto.Message) (Push
 			return PushCommand{}, fmt.Errorf("%w: error: %v", ErrInvalidMessage, err)
 		}
 		msg.Error = (*Error)(&problem)
+		if !validProblem(msg.Error) {
+			return PushCommand{}, ErrInvalidMessage
+		}
 	} else {
 		if newData == nil {
 			return PushCommand{}, ErrInvalidMessage
@@ -157,9 +160,6 @@ func UnmarshalPushCommand(data []byte, newData func(string) proto.Message) (Push
 		if err := options.Unmarshal(body.Data, msg.Data); err != nil {
 			return PushCommand{}, fmt.Errorf("%w: data: %v", ErrInvalidMessage, err)
 		}
-	}
-	if err := validateOutgoing(msg.outgoing()); err != nil {
-		return PushCommand{}, err
 	}
 	return cmd, nil
 }

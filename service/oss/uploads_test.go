@@ -23,6 +23,7 @@ import (
 	"github.com/bpcoder16/pixiu/infra/aliyun/stsx"
 	"github.com/bpcoder16/pixiu/infra/env"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func TestBindBuckets(t *testing.T) {
@@ -217,6 +218,7 @@ func TestAllCompleted(t *testing.T) {
 		t.Run(string(backend), func(t *testing.T) {
 			ctx := t.Context()
 			db := testdb.Open(t, backend)
+			db.NamingStrategy = schema.NamingStrategy{NoLowerCase: true}
 			store, err := repo.Open(ctx, repo.StoreConfig{Backend: backend, Client: testdb.Client{Primary: db}})
 			if err != nil {
 				t.Fatal(err)
@@ -230,6 +232,14 @@ func TestAllCompleted(t *testing.T) {
 				{ID: 6, ObjectKey: "six", Scene: "İmages", Status: model.Success},
 			}
 			if err := store.Create(ctx, rows); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Callback().Query().After("gorm:query").Register("test:completed_columns", func(tx *gorm.DB) {
+				sql := tx.Statement.SQL.String()
+				if strings.Contains(sql, "*") || strings.Contains(sql, "object_key") || strings.Contains(sql, "created_at") {
+					t.Errorf("检查上传状态不需要读取完整记录 %s", sql)
+				}
+			}); err != nil {
 				t.Fatal(err)
 			}
 			// 未配置当前上传场景，仍可按记录中的场景校验历史文件。
@@ -266,6 +276,7 @@ func TestUploadURLMaps(t *testing.T) {
 		t.Run(string(backend), func(t *testing.T) {
 			ctx := t.Context()
 			db := testdb.Open(t, backend)
+			db.NamingStrategy = schema.NamingStrategy{NoLowerCase: true}
 			store, err := repo.Open(ctx, repo.StoreConfig{Backend: backend, Client: testdb.Client{Primary: db}})
 			if err != nil {
 				t.Fatal(err)
@@ -291,17 +302,20 @@ func TestUploadURLMaps(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = private.Close() })
 			const cdn = "https://cdn.example.com/assets/"
-			uploads := Uploads{
-				store: store,
-				config: Config{
-					PublicBucketCDN:         cdn,
-					PrivateBucketURLExpires: new(90 * time.Second),
-				},
-				buckets: bucketServices{private: &Service{oss: private}},
+			cfg := &Config{
+				PublicBucketCDN:         cdn,
+				PrivateBucketURLExpires: new(90 * time.Second),
+				Scenes:                  map[string]Scene{"small": {MaxSize: 1024}, "large": {MaxSize: 8192}},
+			}
+			uploads, err := NewUploads(store, &UploadBuckets{config: cfg, services: bucketServices{private: &Service{oss: private}}})
+			if err != nil || uploads.MaxDirectUploadSize() != 8192 || cfg.PublicBucketCDN != cdn {
+				t.Fatalf("初始化上传服务失败或修改了源配置 %v", err)
 			}
 			ids := []uint64{2, 1, 3, 1, 99}
 			var queries int
-			if err := db.Callback().Query().After("gorm:query").Register("test:count_url_map_queries", func(*gorm.DB) {
+			var sql string
+			if err := db.Callback().Query().After("gorm:query").Register("test:count_url_map_queries", func(tx *gorm.DB) {
+				sql = tx.Statement.SQL.String()
 				queries++
 			}); err != nil {
 				t.Fatal(err)
@@ -322,6 +336,10 @@ func TestUploadURLMaps(t *testing.T) {
 					got, err := tc.resolve(ctx, ids)
 					if err != nil || len(got) != 3 || got[1] != tc.publicURL || got[3] != cdn+"plain.jpg" {
 						t.Fatalf("批量结果数量或公有 URL 不符，返回 %d 项，错误 %v", len(got), err)
+					}
+					if strings.Contains(sql, "*") || strings.Contains(sql, "created_at") ||
+						strings.Contains(sql, "watermark_object_key") != strings.HasPrefix(tc.name, "display") {
+						t.Fatalf("地址查询列不符合用途 %s", sql)
 					}
 					u, err := url.Parse(got[2])
 					if err != nil || u.Path != "/private-bucket/"+tc.privateKey || u.Query().Get("x-oss-expires") != "90" || u.Query().Get("x-oss-signature") == "" {
@@ -447,4 +465,48 @@ func TestUploadsWithLaggingReplica(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 使用同一批公有对象对比完整记录、完成状态和下载地址所需的查询成本。
+func BenchmarkUploadReads(b *testing.B) {
+	ctx := b.Context()
+	db := testdb.Open(b, constant.MySQL)
+	store, err := repo.Open(ctx, repo.StoreConfig{Backend: constant.MySQL, Client: testdb.Client{Primary: db}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	records := make([]model.Record, 100)
+	ids := make([]uint64, len(records))
+	for i := range records {
+		key := fmt.Sprintf("files/20260101/%032d.json", i)
+		records[i] = model.Record{Scene: "files", BucketType: "public", ObjectKey: key, WatermarkObjectKey: "wm/" + key, Status: model.Success}
+	}
+	if err := store.Create(ctx, records); err != nil {
+		b.Fatal(err)
+	}
+	for i := range records {
+		ids[i] = records[i].ID
+	}
+	s := Uploads{store: store, config: Config{PublicBucketCDN: "https://cdn.example.com"}}
+	b.Run("Find", func(b *testing.B) {
+		for b.Loop() {
+			if rows, err := store.Find(ctx, ids); err != nil || len(rows) != len(ids) {
+				b.Fatalf("读取完整记录失败 %v", err)
+			}
+		}
+	})
+	b.Run("AllCompleted", func(b *testing.B) {
+		for b.Loop() {
+			if ok, err := s.AllCompleted(ctx, "files", ids); err != nil || !ok {
+				b.Fatalf("校验失败 %v", err)
+			}
+		}
+	})
+	b.Run("OriginURLMap", func(b *testing.B) {
+		for b.Loop() {
+			if urls, err := s.OriginURLMap(ctx, ids); err != nil || len(urls) != len(ids) {
+				b.Fatalf("获取地址失败 %v", err)
+			}
+		}
+	})
 }

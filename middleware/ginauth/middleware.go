@@ -68,7 +68,9 @@ func (g *Guard) handler(optional bool) gin.HandlerFunc {
 			g.writeFailure(c, err)
 			return
 		}
-		c.Request = c.Request.WithContext(ctx)
+		if ctx != nil {
+			c.Request = c.Request.WithContext(ctx)
+		}
 		c.Next()
 	}
 }
@@ -86,6 +88,10 @@ func (g *Guard) authenticate(r *http.Request, optional bool) (context.Context, e
 		return nil, errors.New("ginauth: authenticator returned an identity without credentials")
 	}
 	if optional {
+		// 普通游客无需派生上下文或复制请求。仅嵌套路由需要屏蔽外层身份。
+		if _, ok := httpauth.PrincipalFromContext(r.Context()); !ok {
+			return nil, nil
+		}
 		return httpauth.WithoutPrincipal(r.Context()), nil
 	}
 	return nil, httpauth.ErrMissingCredentials

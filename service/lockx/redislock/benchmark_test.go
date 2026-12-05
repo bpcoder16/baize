@@ -44,8 +44,9 @@ func BenchmarkSingleKeyLock(b *testing.B) {
 					return nil
 				}))
 				locker := &Locker{
-					client: rdb,
-					ttl:    time.Minute,
+					client:    rdb,
+					ttl:       time.Minute,
+					ttlMillis: time.Minute.Milliseconds(),
 				}
 				ctx := context.Background()
 				keys := []string{"key"}
@@ -71,6 +72,35 @@ func BenchmarkSingleKeyLock(b *testing.B) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// 用极短间隔模拟连续三次竞争，第四次成功，观察重试路径的定时器和参数分配。
+func BenchmarkLockRetries(b *testing.B) {
+	rdb := redis.NewClient(&redis.Options{Addr: "unused", MaxRetries: -1})
+	b.Cleanup(func() { _ = rdb.Close() })
+	calls := 0
+	rdb.AddHook(cleanupProcessHook(func(_ context.Context, cmd redis.Cmder, _ redis.ProcessHook) error {
+		calls++
+		if calls%4 != 0 {
+			cmd.SetErr(redis.Nil)
+			return redis.Nil
+		}
+		cmd.(*redis.Cmd).SetVal("OK")
+		return nil
+	}))
+	locker := &Locker{
+		client:      rdb,
+		ttl:         time.Minute,
+		waitTimeout: time.Second,
+		ttlMillis:   time.Minute.Milliseconds(),
+		minDelay:    time.Nanosecond,
+		jitterRange: 1,
+	}
+	for b.Loop() {
+		if _, err := locker.Lock(b.Context(), "key"); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

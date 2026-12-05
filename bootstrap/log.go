@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,9 +77,6 @@ func initLog(cfg appconfig.LogConfig, resources *lifecycle.Stack) error {
 	}
 	stdDir := filepath.Join(cfg.Dir, appName, "std")
 	cfg.Dir = filepath.Join(cfg.Dir, appName, "biz")
-	if err := prepareLogDirectory(cfg.Dir); err != nil {
-		return err
-	}
 
 	loggers := make([]logit.Logger, 0, len(names))
 	for _, name := range names {
@@ -146,21 +142,6 @@ func logFileName(name, suffix string) string {
 		return suffix + ".log"
 	}
 	return name + "." + suffix + ".log"
-}
-
-func prepareLogDirectory(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create log.dir directory %q: %w", dir, err)
-	}
-	// 实际创建文件检查当前进程权限，兼容 ACL；权限位本身不足以判断可写性。
-	probe, err := os.CreateTemp(dir, ".baize-log-write-*")
-	if err != nil {
-		return fmt.Errorf("log.dir directory %q is not writable: %w", dir, err)
-	}
-	if cleanupErr := errors.Join(probe.Close(), os.Remove(probe.Name())); cleanupErr != nil {
-		return fmt.Errorf("check log.dir directory %q: %w", dir, cleanupErr)
-	}
-	return nil
 }
 
 func newLogLogger(cfg appconfig.LogConfig, name string, encoder logit.Encoder, level logit.Level) (logger logit.Logger, err error) {

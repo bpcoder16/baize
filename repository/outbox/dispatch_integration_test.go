@@ -1,7 +1,9 @@
 package outbox_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	model "github.com/bpcoder16/baize/model/outbox"
 	repo "github.com/bpcoder16/baize/repository/outbox"
 	outbox "github.com/bpcoder16/baize/service/outbox"
+	"github.com/bpcoder16/pixiu/logit"
 	"gorm.io/gorm"
 )
 
@@ -603,7 +606,7 @@ func TestResultWriteFailureAndHandlerErrors(t *testing.T) {
 		}
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
-		if err := w.Send(cancelled, panicID); !errors.Is(err, context.Canceled) {
+		if err := w.Send(cancelled, panicID); err != context.Canceled {
 			t.Fatal(err)
 		}
 	})
@@ -744,6 +747,104 @@ func TestSendCancellationWhileWaitingForConnection(t *testing.T) {
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("等待连接时未响应取消")
+		}
+	})
+}
+
+func TestSendAttemptLogs(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, s *repo.Store, db *gorm.DB) {
+		var output bytes.Buffer
+		logger := logit.MustNew(logit.OptEncoder(logit.DefaultJSONEncoder), logit.OptWriter(logit.NewWriter(&output)))
+		previous := logit.Default()
+		logit.SetDefault(logger)
+		t.Cleanup(func() {
+			logit.SetDefault(previous)
+			_ = logit.Close(logger)
+		})
+
+		publishErr, writeErr := errors.New("发布失败"), errors.New("回写失败")
+		for _, tc := range []struct {
+			name, event, level string
+			publish, write     error
+			status             constant.OutboxStatus
+		}{
+			{"成功", "OutboxAttempt", "INFO", nil, nil, constant.OutboxSucceeded},
+			{"发布失败", "OutboxAttempt", "ERROR", publishErr, nil, constant.OutboxPending},
+			{"回写失败", "OutboxWriteFailed", "ERROR", nil, writeErr, constant.OutboxSucceeded},
+			{"发布和回写均失败", "OutboxWriteFailed", "ERROR", publishErr, writeErr, constant.OutboxPending},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := logit.WithContextLogID(t.Context())
+				logID, ok := logit.LogIDFromContext(ctx)
+				if !ok || logID == "" {
+					t.Fatal("入队上下文缺少 logId")
+				}
+				id := enqueue(t, s, db.WithContext(ctx))
+				if tc.write != nil {
+					const callback = "outbox_test:fail_logged_update"
+					if err := db.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+						tx.AddError(tc.write)
+					}); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = db.Callback().Update().Remove(callback) })
+				}
+				w := testWorker(t, s, func(context.Context, model.Delivery) error { return tc.publish })
+				output.Reset()
+				// 发送使用独立上下文，日志必须从任务记录恢复入队时的 logId。
+				err := w.Send(t.Context(), id)
+				if (tc.publish == nil && tc.write == nil && err != nil) ||
+					(tc.publish != nil && !errors.Is(err, tc.publish)) || (tc.write != nil && !errors.Is(err, tc.write)) {
+					t.Fatalf("发送返回错误不符: %v", err)
+				}
+				type attemptLog struct {
+					Level, Msg, Err string
+					LogID           string                     `json:"logId"`
+					TaskID          int64                      `json:"task_id"`
+					Handler         constant.OutboxHandlerType `json:"handler_type"`
+					Attempt         int64
+					Status          constant.OutboxStatus
+					WriteError      string `json:"write_error"`
+				}
+				var got attemptLog
+				if err := json.Unmarshal(output.Bytes(), &got); err != nil {
+					t.Fatalf("期望一条发送日志，得到 %q: %v", output.String(), err)
+				}
+				want := attemptLog{
+					Level: tc.level, Msg: tc.event, LogID: logID, TaskID: id,
+					Handler: constant.NatsJetStream, Attempt: 1, Status: tc.status,
+				}
+				if tc.publish != nil {
+					want.Err = tc.publish.Error()
+				}
+				if tc.write != nil {
+					want.WriteError = tc.write.Error()
+				}
+				if got != want {
+					t.Fatalf("发送日志不符: 得到 %+v，期望 %+v", got, want)
+				}
+			})
+		}
+	})
+}
+
+type countedPublishError struct{ calls int }
+
+func (e *countedPublishError) Error() string {
+	e.calls++
+	return "publish failed"
+}
+
+func TestSendWithoutLoggingFormatsOnlyStoredError(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, s *repo.Store, db *gorm.DB) {
+		id := enqueue(t, s, db)
+		failure := &countedPublishError{}
+		w := testWorker(t, s, func(context.Context, model.Delivery) error { return failure })
+		if err := w.Send(t.Context(), id); !errors.Is(err, failure) {
+			t.Fatalf("未返回发布错误 %v", err)
+		}
+		if failure.calls != 1 {
+			t.Fatalf("关闭日志时应只格式化一次入库错误，实际 %d 次", failure.calls)
 		}
 	})
 }
