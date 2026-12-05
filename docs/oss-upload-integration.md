@@ -91,7 +91,9 @@
 
 迁移开启时，Prepare 调用 `repository/oss.Open`，在数据库迁移锁内创建或更新 `baize_oss_upload_records`。迁移关闭时调用 `OpenExisting`，查询表的全部模型列并读取零行，空表可启动，缺表或缺列会报错。两个入口成功返回的 Store 都可以直接读写。直接构造 Store 时，将提供 `MasterDB(ctx)` 和 `SlaveDB(ctx)` 的客户端传给 `StoreConfig.Client`。
 
-上传登记和迁移使用主库。`Confirm` 从主库读取待确认记录，核对 OSS 对象后在主库事务中整批更新状态，因此客户端上传后即可确认。
+上传登记和迁移使用主库。`Confirm` 从主库一次读取整批记录，按请求顺序检查记录是否存在且仍待确认。检查未通过时不会请求 OSS。
+
+单条确认直接调用 HEAD。批量确认每次调用最多并发核对 8 个对象，多个批次的并发量会叠加。任一请求失败会取消同批剩余请求，返回最先触发取消的错误。全部核对成功后才在主库事务中整批更新，任一记录出现状态冲突时整批回滚。
 
 `AllCompleted`、`DisplayURLMap` 和 `OriginURLMap` 使用从库，配置多个从库时轮询选择，未配置时使用主库。复制延迟期间，`AllCompleted` 可能返回 `false, nil`，批量取地址会省略从库尚未读到的 ID，并按从库当前可见的对象 Key 生成地址。写入后需要立即取地址时，可使用对应的 `OnMaster` 方法。
 

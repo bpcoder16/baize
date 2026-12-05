@@ -20,6 +20,9 @@ import (
 
 func TestPushTargets(t *testing.T) {
 	s, _ := startTestServer(t, baseConfig())
+	if got, err := s.Broadcast(t.Context(), PushMessage{Type: "notice"}); !errors.Is(err, ErrInvalidMessage) || got != (PushResult{}) {
+		t.Fatalf("零命中也应拒绝缺少正文的事件: %+v %v", got, err)
+	}
 	msg := PushMessage{Type: "client.state", Data: &emptypb.Empty{}}
 	for _, f := range []func(context.Context, string, PushMessage) (PushResult, error){s.PushToUser, s.PushToDevice} {
 		if _, err := f(t.Context(), " ", msg); !errors.Is(err, ErrInvalidMessage) {
@@ -132,7 +135,7 @@ func TestPushStopWaitsForAcceptedCall(t *testing.T) {
 	await(t, s.Done())
 }
 
-func awaitTargets(t *testing.T, s *Server, count int) {
+func awaitTargets(t testing.TB, s *Server, count int) {
 	t.Helper()
 	end := time.Now().Add(2 * time.Second)
 	for len(s.targets.snapshot(pushTarget{kind: allTargets})) != count {
@@ -142,6 +145,25 @@ func awaitTargets(t *testing.T, s *Server, count int) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// 让两种协议完成信封编码后在帧大小检查处返回，隔离网络写入和排队耗时。
+func BenchmarkPushDualProtocolEncoding(b *testing.B) {
+	cfg := baseConfig()
+	cfg.Transport.MaxSendBytes = 1
+	s, h := startTestServer(b, cfg)
+	dial(b, h, SubprotocolJSON)
+	dial(b, h, SubprotocolProtobuf)
+	awaitTargets(b, s, 2)
+	msg := PushMessage{Type: "order.payment.status.changed", Data: &emptypb.Empty{}}
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := s.Broadcast(b.Context(), msg)
+		if !errors.Is(err, websocketx.ErrMessageTooLarge) || got != (PushResult{Matched: 2, Failed: 2}) {
+			b.Fatalf("双协议编码: %+v %v", got, err)
+		}
+	}
+}
+
 func TestPushPartialDelivery(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Transport.SendQueueBytes = 95

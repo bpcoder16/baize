@@ -239,7 +239,7 @@ if !resp.IsSuccess() {
 ```
 
 - `baseURL` 非空时不能同时配置 `cluster`，否则启动报错。配置任一项后，请求只能使用相对路径。显式设置的 `Host` 必须与选中目标的主机名和端口一致（忽略大小写）。客户端直接返回重定向响应，不自动跟随跳转。两者均未设置时，请传入完整的 HTTP(S) URL，可自定义 `Host`，重定向沿用客户端默认策略。集群模式按请求轮询 `cluster.baseURLs` 中的节点。
-- 多节点请求最多切换一次。符合条件的传输故障可触发节点摘除和恢复探测。收到 HTTP 502、503、504 时，Pixiu v1.0.5 仅在 `err == nil` 且允许重试时切换节点。若同时发生响应处理错误，直接返回本次响应和错误。这三种状态码均不触发节点摘除。非幂等写入建议使用独立实例，设置 `cluster.disableRetry: true`。不要额外设置 Resty 重试。
+- 多节点请求最多切换一次。符合条件的传输故障可触发节点摘除和恢复探测。收到 HTTP 502、503、504 时，Pixiu 仅在 `err == nil` 且允许重试时切换节点。若同时发生响应处理错误，直接返回本次响应和错误。这三种状态码均不触发节点摘除。非幂等写入建议使用独立实例，设置 `cluster.disableRetry: true`。不要额外设置 Resty 重试。
 - `timeout` 默认限制每次尝试为 60 秒，整个调用的时限由请求 context 控制。白泽默认透传已有的 `PIXIU-Log-Id`，可用 `propagateLogID: false` 关闭。
 - `logDetails` 默认关闭。开启后，调用日志会记录未脱敏的签名头和可读取的请求、响应正文，生产环境建议保持关闭。设置 `logRequests: false` 可关闭 Pixiu 的调用摘要和详情。Resty 的诊断日志仍可能写入 `stderr`，包含完整 URL 和查询参数。请勿在查询参数中传递密钥或令牌。
 - 需要[出站 AppID 签名](service/appauth/README.md#go)时，在对应实例的 `appSign` 下填写 `appID` 和 `appSecret`。省略 `appSign`、只写 `appSign:` 或写成 `appSign: null` 均不签名。配置 `appSign: {}` 或凭证不完整会导致启动失败。启用签名必须配置 `baseURL` 或 `cluster`。业务使用相对路径，由客户端设置四个签名头，切换节点时重新签名。集群探测不带签名，可用 TCP 或无需验签的健康检查路径。

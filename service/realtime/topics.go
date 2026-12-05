@@ -54,7 +54,7 @@ func (s *Server) updateTopics(session *Session, namespace string, topics []strin
 	if session == nil || session.raw == nil || !validID(namespace) {
 		return ErrInvalidMessage
 	}
-	requested := make(map[string]struct{})
+	requested := make(map[string]struct{}, min(len(topics), s.config.MaxTopicsPerSession))
 	for _, topic := range topics {
 		if !validID(topic) {
 			return ErrInvalidMessage
@@ -83,33 +83,48 @@ func (s *Server) updateTopics(session *Session, namespace string, topics []strin
 	if _, ready := index.all[session]; !ready {
 		return websocketx.ErrClosed
 	}
-	// 按最终集合预检配额，替换时不把新旧订阅重复计数；检查通过前不改索引。
-	count := len(session.topics)
-	for topic := range session.topics {
-		if topic.namespace.name != namespace {
-			continue
+	group := index.namespaces[namespace]
+	// 增退订只查请求中的项；替换才需要找出当前 namespace 下不再保留的订阅。
+	var removed []*topicSubscription
+	if mode == topicReplace && group != nil {
+		for topic := range session.topics {
+			if topic.namespace != group {
+				continue
+			}
+			if len(topics) == 0 {
+				// 清空不可能超限，直接移除，避免暂存整批引用。
+				index.unsubscribe(session, topic)
+			} else if _, keep := requested[topic.name]; keep {
+				delete(requested, topic.name)
+			} else {
+				removed = append(removed, topic)
+			}
 		}
-		_, requestedTopic := requested[topic.name]
-		if mode == topicReplace || (mode == topicSubscribe && requestedTopic) {
-			count--
+	} else if group != nil {
+		for name := range requested {
+			topic := group.topics[name]
+			if _, subscribed := session.topics[topic]; !subscribed {
+				continue
+			}
+			if mode == topicUnsubscribe {
+				index.unsubscribe(session, topic)
+			} else {
+				delete(requested, name)
+			}
 		}
 	}
-	if mode != topicUnsubscribe && len(requested) > s.config.MaxTopicsPerSession-count {
+	if mode == topicUnsubscribe {
+		return nil
+	}
+	// requested 只剩新增项，按最终集合预检配额，超限时保持原订阅。
+	if len(requested) > s.config.MaxTopicsPerSession-len(session.topics)+len(removed) {
 		return ErrTopicLimitExceeded
 	}
-	for topic := range session.topics {
-		if topic.namespace.name != namespace {
-			continue
-		}
-		_, requestedTopic := requested[topic.name]
-		if (mode == topicUnsubscribe && requestedTopic) || (mode == topicReplace && !requestedTopic) {
-			index.unsubscribe(session, topic)
-		}
+	for _, topic := range removed {
+		index.unsubscribe(session, topic)
 	}
-	if mode != topicUnsubscribe {
-		for topic := range requested {
-			index.subscribe(session, namespace, topic)
-		}
+	for topic := range requested {
+		index.subscribe(session, namespace, topic)
 	}
 	return nil
 }

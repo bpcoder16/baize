@@ -43,7 +43,7 @@ func (c Client) SlaveDB(ctx context.Context) *gorm.DB {
 }
 
 // Create 只创建随机命名的隔离库。测试结束时先回收后登记的业务连接，再删除该库。
-func Create(t *testing.T, backend constant.Backend) Database {
+func Create(t testing.TB, backend constant.Backend) Database {
 	t.Helper()
 	key := "BAIZE_OUTBOX_MYSQL_DSN"
 	if backend == constant.PostgreSQL {
@@ -96,7 +96,7 @@ func Create(t *testing.T, backend constant.Backend) Database {
 }
 
 // Open 在独立临时库上打开 GORM 连接，可为 MySQL 指定会话和驱动共用的时区。
-func Open(t *testing.T, backend constant.Backend, mysqlLocation ...*time.Location) *gorm.DB {
+func Open(t testing.TB, backend constant.Backend, mysqlLocation ...*time.Location) *gorm.DB {
 	t.Helper()
 	db := Create(t, backend)
 	var pool *sql.DB

@@ -123,13 +123,15 @@
 // 客户端接收 kind=3，携带 type 和 data 或 error。目标身份与有效期仅供投递端使用。
 // OnOpen 成功才加入索引，断开时摘除。多个标签页及设备各自占一个命中。
 // 若 OnOpen 中发送建连通知，客户端可等本连接的首个业务请求收到响应后，再触发定向推送。
-// 返回值统计 Matched、Enqueued 与 Failed。零命中返回零计数及 nil；部分失败时同时返回首个错误，
+// 推送在匹配连接前统一校验消息，按实际命中的子协议分别编码。合法且未过期的消息零命中时返回零计数及 nil。
+// 返回值统计 Matched、Enqueued 与 Failed。部分失败时同时返回首个错误，
 // 其他连接继续发送。调用方可据此观察过载，不应整批重试已部分入队的事件。
 // 调用期间不得并发修改消息及其正文。Stop 封闭新投递，Wait 包含已接纳的投递及连接实际排空。
 //
 // # namespace/topic 订阅
 //
 // Server.SubscribeTopics(session, namespace, topics...) 增量订阅并去重；UnsubscribeTopics 幂等退订。
+// 增退订仅查找本次指定的项，频繁变更少量订阅时可直接提交增量。ReplaceTopics 需要遍历连接的已有订阅。
 // ReplaceTopics 原子替换指定 namespace，空列表清空该 namespace，其他 namespace 不变：
 //
 //	if err := server.ReplaceTopics(session, "auction", "sale-1", "sale-2"); err != nil {

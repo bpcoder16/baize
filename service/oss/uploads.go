@@ -18,6 +18,7 @@ import (
 	"github.com/bpcoder16/baize/display"
 	model "github.com/bpcoder16/baize/model/oss"
 	repo "github.com/bpcoder16/baize/repository/oss"
+	"github.com/bpcoder16/pixiu/conc"
 	"github.com/bpcoder16/pixiu/infra/aliyun/ossx"
 	"github.com/bpcoder16/pixiu/infra/aliyun/stsx"
 	"github.com/bpcoder16/pixiu/infra/env"
@@ -304,49 +305,55 @@ func (s *Uploads) Confirm(ctx context.Context, req model.OSSUploadConfirmRequest
 		return ErrParams
 	}
 	ids := make([]uint64, 0, len(req.Items))
-	seen := make(map[uint64]bool, len(req.Items))
+	// 同一张表先去重，再关联主库记录，保持按请求顺序报告缺失和状态错误。
+	byID := make(map[uint64]*model.Record, len(req.Items))
 	for _, item := range req.Items {
-		if item.ID == 0 || seen[item.ID] {
+		if _, exists := byID[item.ID]; item.ID == 0 || exists {
 			return ErrParams
 		}
-		seen[item.ID] = true
+		byID[item.ID] = nil
 		ids = append(ids, item.ID)
 	}
 	records, err := s.store.FindOnMaster(ctx, ids)
 	if err != nil {
 		return err
 	}
-	byID := make(map[uint64]model.Record, len(records))
-	for _, record := range records {
-		byID[record.ID] = record
+	for i := range records {
+		byID[records[i].ID] = &records[i]
 	}
-	updates := make([]model.Record, 0, len(req.Items))
-	for _, item := range req.Items {
-		record, ok := byID[item.ID]
-		if !ok {
+	for _, id := range ids {
+		record := byID[id]
+		if record == nil {
 			return ErrNotFound
 		}
 		if record.Status != model.Pending {
 			return ErrState
 		}
-		// 使用记录中的桶类型和对象 Key，确保校验申请时授权的对象。
-		client, lookupErr := s.buckets.lookup(record.BucketType)
-		if lookupErr != nil {
-			return lookupErr
-		}
-		info, headErr := client.oss.HeadObject(ctx, record.ObjectKey)
-		if headErr != nil {
-			return headErr
-		}
-		// 保留申请大小，确认时单独记录 OSS 返回的实际大小。
-		record.ActualFileSize = &info.ContentLength
-		updates = append(updates, record)
 	}
-	err = s.store.Confirm(ctx, updates)
+	if err = s.checkObjects(ctx, records); err != nil {
+		return err
+	}
+	err = s.store.Confirm(ctx, records)
 	if errors.Is(err, repo.ErrStateChanged) {
 		return ErrState
 	}
 	return err
+}
+
+// checkObjects 只回填实际大小，保留申请大小。任一 HEAD 失败时取消同批请求，等待全部退出后返回。
+func (s *Uploads) checkObjects(ctx context.Context, records []model.Record) error {
+	return conc.ForEach(ctx, records, 8, func(ctx context.Context, record *model.Record) error {
+		client, err := s.buckets.lookup(record.BucketType)
+		if err != nil {
+			return err
+		}
+		info, err := client.oss.HeadObject(ctx, record.ObjectKey)
+		if err != nil {
+			return err
+		}
+		record.ActualFileSize = &info.ContentLength
+		return nil
+	})
 }
 
 // DirectUpload 按场景上传文件并登记记录。

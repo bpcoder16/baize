@@ -130,6 +130,11 @@ func encodeEnvelope(protocolName string, message Outgoing, maxSendBytes int64) (
 	if err := validateOutgoing(message); err != nil {
 		return websocketx.Message{}, err
 	}
+	return encodeValidatedEnvelope(protocolName, message, maxSendBytes)
+}
+
+// 调用方已校验整条消息，推送给多种子协议时只需分别编码并检查帧大小。
+func encodeValidatedEnvelope(protocolName string, message Outgoing, maxSendBytes int64) (websocketx.Message, error) {
 	frame := websocketx.Message{ExpiresAt: message.ExpiresAt}
 	var body []byte
 	var err error

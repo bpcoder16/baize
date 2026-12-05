@@ -208,7 +208,7 @@ func (s *Server) deliver(ctx context.Context, target pushTarget, msg PushMessage
 		key := session.Subprotocol()
 		entry, ok := frames[key]
 		if !ok {
-			wire, encodeErr := encodeEnvelope(key, out, s.config.Transport.MaxSendBytes)
+			wire, encodeErr := encodeValidatedEnvelope(key, out, s.config.Transport.MaxSendBytes)
 			if encodeErr == nil {
 				entry.frame, encodeErr = s.endpoint.Prepare(wire)
 			}

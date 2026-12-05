@@ -136,6 +136,21 @@ func TestTopicLimitIsAtomicAcrossNamespaces(t *testing.T) {
 	if err := server.SubscribeTopics(other, "auction", "x", "y", "z"); err != nil {
 		t.Fatalf("上限应按连接独立计算: %v", err)
 	}
+	if err := server.SubscribeTopics(session, "auction", "a", "x"); !errors.Is(err, ErrTopicLimitExceeded) {
+		t.Fatalf("其他连接已订阅的 topic 仍应占用本连接配额: %v", err)
+	}
+	if err := server.UnsubscribeTopics(session, "auction", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := server.ClearTopic("auction", "x"); err != nil || count != 1 {
+		t.Fatalf("退订未持有的 topic 不应影响其他连接: %d, %v", count, err)
+	}
+	if err := server.ReplaceTopics(session, "auction", "a", "c", "a"); err != nil {
+		t.Fatalf("保留部分原有订阅的等量替换失败: %v", err)
+	}
+	assertTopicPush(t, server, "auction", "a", 1)
+	responseBody(t, client, protocol.Kind_EVENT)
+	assertTopicPush(t, server, "auction", "b", 0)
 	if err := server.ReplaceTopics(session, "auction", "c", "d", "c"); err != nil {
 		t.Fatalf("等量替换不能按新旧集合之和判超限: %v", err)
 	}
@@ -150,6 +165,42 @@ func TestTopicLimitIsAtomicAcrossNamespaces(t *testing.T) {
 	}
 	if err := server.SubscribeTopics(session, "new", "f"); err != nil {
 		t.Fatalf("清除 topic 后应释放配额: %v", err)
+	}
+}
+
+func BenchmarkTopicChanges(b *testing.B) {
+	for _, count := range []int{1, 500} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			// 仅测已就绪连接的索引操作，隔离握手和传输开销。
+			server := &Server{config: Config{MaxTopicsPerSession: count}}
+			server.state.Store(serverRunning)
+			session := &Session{raw: &websocketx.Session{}}
+			server.targets.add(b.Context(), session)
+			topics := make([]string, count)
+			for i := range topics {
+				topics[i] = strconv.Itoa(i)
+			}
+			if err := server.SubscribeTopics(session, "feed", topics...); err != nil {
+				b.Fatal(err)
+			}
+			b.Run("Cycle", func(b *testing.B) {
+				for b.Loop() {
+					if err := server.UnsubscribeTopics(session, "feed", "0"); err != nil {
+						b.Fatal(err)
+					}
+					if err := server.SubscribeTopics(session, "feed", "0"); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("Replace", func(b *testing.B) {
+				for b.Loop() {
+					if err := server.ReplaceTopics(session, "feed", topics...); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		})
 	}
 }
 
