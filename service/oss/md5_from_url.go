@@ -20,6 +20,7 @@ var ErrFileRead = errors.New("ossservice: read file failed")
 
 // MD5FromURL 下载 URL 内容并返回 32 位小写十六进制 MD5，用于内容或版本比对。
 // 无需创建 Service 或提供 OSS、STS 客户端；沿用 http.DefaultClient 的连接和重定向行为。
+// 调用方须确保 URL 来源可信，并限制重定向目标。不要直接传入未经验证的用户输入。
 // 仅接受 HTTP 200，流式读取且关闭响应正文；调用方通过 ctx 控制总期限，本方法不另设超时。
 func MD5FromURL(ctx context.Context, fileURL string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fileURL, nil)

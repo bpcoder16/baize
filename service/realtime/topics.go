@@ -38,6 +38,7 @@ func (s *Server) SubscribeTopics(session *Session, namespace string, topics ...s
 
 // UnsubscribeTopics 原子移除指定连接在 namespace 下的订阅，不存在的项忽略。
 // Session 校验与 SubscribeTopics 相同。
+// 宿主应限制单次退订的主题数量，避免在持有共享索引锁时遍历大量重复或未订阅的主题。
 // 退订不撤回已取得目标快照或已入队的推送，客户端应忽略已不关注的数据。
 func (s *Server) UnsubscribeTopics(session *Session, namespace string, topics ...string) error {
 	return s.updateTopics(session, namespace, topics, topicUnsubscribe)
