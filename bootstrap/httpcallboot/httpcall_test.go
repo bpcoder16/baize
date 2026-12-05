@@ -23,11 +23,13 @@ import (
 func TestInstances(t *testing.T) {
 	// CloseAll 后进程级注册表不可重开，各组测试独立启动。
 	checks := map[string]func(*testing.T){
-		"requests": checkRequests,
-		"invalid":  checkInvalidConfig,
-		"conflict": checkConflict,
-		"cluster":  checkCluster,
-		"failure":  checkFailure,
+		"appsign":         checkAppSign,
+		"appsign-invalid": checkInvalidAppSign,
+		"requests":        checkRequests,
+		"invalid":         checkInvalidConfig,
+		"conflict":        checkConflict,
+		"cluster":         checkCluster,
+		"failure":         checkFailure,
 	}
 	if mode := os.Getenv("BAIZE_HTTPCALL_BOOT_TEST"); mode != "" {
 		checks[mode](t)
@@ -72,6 +74,9 @@ func initClients(t *testing.T, configs map[string]string) {
 
 func checkRequests(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/signed" && (r.Header.Get("X-App-Id") != "orders" || r.Header.Get("X-Signature") == "") {
+			t.Error("日志配置不应影响请求签名")
+		}
 		if r.URL.Path == "/wait" {
 			<-r.Context().Done()
 			return
@@ -83,18 +88,25 @@ func checkRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	signed := fmt.Sprintf("baseURL: %s\nappSign: {appID: orders, appSecret: %q}\n", server.URL, strings.Repeat("ab", 32))
 	initClients(t, map[string]string{
-		"default":  string(example),
-		"orders":   "baseURL: " + server.URL + "/api",
-		"absolute": "timeout: 0s\npropagateLogID: false\nlogRequests: false",
-		"details":  "logDetails: true\npool: {maxIdleConns: 0, maxConnsPerHost: 3}",
-		"short":    "timeout: 100ms",
+		"signed":        signed,
+		"signedDetails": signed + "logDetails: true",
+		"signedQuiet":   signed + "logDetails: true\nlogRequests: false",
+		"default":       string(example),
+		"orders":        "baseURL: " + server.URL + "/api",
+		"absolute":      "timeout: 0s\npropagateLogID: false\nlogRequests: false",
+		"details":       "logDetails: true\npool: {maxIdleConns: 0, maxConnsPerHost: 3}",
+		"short":         "timeout: 100ms",
 	})
 	client := httpcall.Named("default").Resty()
 	tr := client.GetClient().Transport.(*http.Transport)
 	if client.BaseURL != "http://127.0.0.1:8080" || client.GetClient().Timeout != time.Minute ||
 		tr.MaxIdleConns != 100 || tr.MaxIdleConnsPerHost != 10 || tr.MaxConnsPerHost != 50 || tr.IdleConnTimeout != 90*time.Second {
 		t.Fatal("示例配置未正确映射")
+	}
+	if _, err := httpcall.Named("orders").Request(t.Context()).Get(server.URL + "/items"); err == nil {
+		t.Fatal("普通实例配置 baseURL 后应拒绝完整 URL")
 	}
 	orders := httpcall.Named("orders").Resty().GetClient()
 	partial := httpcall.Named("details").Resty().GetClient().Transport.(*http.Transport)
@@ -119,6 +131,9 @@ func checkRequests(t *testing.T) {
 		{"orders", "/items", "/api/items:" + id, true, false},
 		{"absolute", server.URL + "/full", "/full:", false, false},
 		{"details", server.URL + "/details", "/details:" + id, true, true},
+		{"signed", "/signed", "/signed:" + id, true, false},
+		{"signedDetails", "/signed", "/signed:" + id, true, true},
+		{"signedQuiet", "/signed", "/signed:" + id, false, false},
 	} {
 		logs.Reset()
 		resp, err := httpcall.Named(tc.name).Request(ctx).SetHeader("X-Probe", "header-value").Get(tc.url)
@@ -127,6 +142,9 @@ func checkRequests(t *testing.T) {
 		}
 		if (logs.Len() > 0) != tc.logged || strings.Contains(logs.String(), "header-value") != tc.details {
 			t.Fatalf("%s 日志配置不符: %s", tc.name, logs.String())
+		}
+		if tc.url == "/signed" && strings.Contains(logs.String(), "X-Signature") != tc.details {
+			t.Fatalf("%s 签名头的记录行为与日志配置不符", tc.name)
 		}
 	}
 	short := httpcall.Named("short")
@@ -180,6 +198,17 @@ func checkConflict(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "httpcall.orders.yaml") ||
 		!strings.Contains(err.Error(), "baseURL") || !strings.Contains(err.Error(), "cluster") {
 		t.Fatalf("冲突错误应包含文件名和两个配置项: %v", err)
+	}
+
+	// 地址本身也无效时，保留 Pixiu 按选项顺序返回的首个错误。
+	const invalid = "/relative"
+	_, want := httpcall.New("orders", httpcall.OptBaseURL(invalid), httpcall.OptCluster(httpcall.ClusterConfig{
+		BaseURLs: []string{"https://b.test"},
+	}))
+	writeConfig(t, dir, "orders", "baseURL: "+invalid+"\ncluster: {baseURLs: [https://b.test]}")
+	err = Instances("orders").Init(dir, &stack)
+	if want == nil || err == nil || !strings.Contains(err.Error(), want.Error()) || !strings.Contains(err.Error(), "httpcall.orders.yaml") {
+		t.Fatalf("应透传 Pixiu 地址错误并标明配置文件: got=%v want=%v", err, want)
 	}
 }
 

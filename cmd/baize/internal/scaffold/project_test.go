@@ -101,6 +101,7 @@ func services() []baize.Service {
 }`,
 				"conf.example/httpcall.orders.yaml":  "propagateLogID: true",
 				"conf.example/httpcall.payment.yaml": "logRequests: true",
+				"README.md":                          "stderr",
 			},
 			absent: []string{"conf.example/httpcall.default.yaml", "internal/repository"},
 		},

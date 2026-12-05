@@ -1,13 +1,26 @@
 # 与 app.yaml 放在同一目录，文件名为 httpcall.<实例名>.yaml，实例名与代码声明一致。
 
 # 普通模式可填写带路径前缀的 HTTP(S) 地址。非空时同时配置 cluster 会导致启动失败。
-# 未设置 baseURL 和 cluster 时，业务请求需使用完整 URL。
+# 配置 baseURL 或 cluster 后，请求只能使用相对路径。
+# 显式设置的 Host 必须与选中目标的主机名和端口一致（忽略大小写）。客户端直接返回重定向响应，不自动跟随跳转。
+# 两者均未设置时，请传入完整的 HTTP(S) URL，可自定义 Host，重定向沿用客户端默认策略。
 baseURL: "http://127.0.0.1:8080"
 timeout: "60s"  # 单次尝试上限，默认 60s。0s 关闭此上限，总时限由请求 context 控制
 
-logRequests: true     # 默认记录调用结果，关闭后仍统计请求级耗时
+# 即使关闭调用日志，Resty 仍可能向 stderr 写入含完整 URL 和查询参数的诊断信息。
+logRequests: true     # 默认记录 Pixiu 调用结果，关闭后仍统计请求级耗时
 logDetails: false     # 开启后记录完整 URL、请求和响应头及可读取的正文，不脱敏或截断
-propagateLogID: true  # 默认透传已有 logId，显式设置的 PIXIU-Log-Id 请求头优先
+propagateLogID: true  # 默认透传已有 logId。
+# 显式设置的 PIXIU-Log-Id 请求头优先
+
+# 可选的出站签名。启用时须配置 baseURL 或 cluster，业务请求使用相对路径。
+# 省略 appSign、只写 appSign: 或设置 appSign: null 均不签名。appSign: {} 或凭证不完整会导致启动失败。
+# 由客户端设置 X-App-Id、X-Timestamp、X-Nonce 和 X-Signature，业务不得自行设置。
+# 详细日志会记录未脱敏的签名头和正文，生产环境建议保持 logDetails: false。
+# 仅在部署配置中填写下游分配的密钥，生产环境使用 HTTPS。集群健康探测不签名。
+# appSign:
+#   appID: "order-service"
+#   appSecret: ""  # 64 位十六进制字符串，保留引号
 
 # 每个实例独立使用连接池。省略的字段沿用 Resty 设置，以下数值为示例。
 pool:
@@ -16,7 +29,7 @@ pool:
   maxConnsPerHost: 50      # 每个目标的连接总数上限，0 表示不限
   idleConnTimeout: "90s"   # 空闲连接超时，0s 表示不按空闲时间回收
 
-# 集群模式请删除上方 baseURL 并取消下列注释。请求使用相对路径，不跟随重定向。
+# 集群模式请删除上方 baseURL 并取消下列注释。
 # 节点须能处理相同请求，主机和端口组合不能重复。单节点不切换、不探测。
 # cluster:
 #   baseURLs:

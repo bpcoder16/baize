@@ -10,6 +10,7 @@ import (
 
 	"github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/baize/constant"
+	"github.com/bpcoder16/baize/service/appauth/appsign"
 	"github.com/bpcoder16/pixiu/infra/httpcall"
 	"github.com/go-resty/resty/v2"
 )
@@ -19,7 +20,13 @@ func Instances(names ...string) bootstrap.Resource {
 	return bootstrap.NamedInstances(constant.ResourceHTTPCall, names, open, httpcall.CloseAll)
 }
 
+type appSignConfig struct {
+	AppID     string `mapstructure:"appID"`
+	AppSecret string `mapstructure:"appSecret"`
+}
+
 type fileConfig struct {
+	AppSign        *appSignConfig          `mapstructure:"appSign"`
 	BaseURL        string                  `mapstructure:"baseURL"`
 	Cluster        *httpcall.ClusterConfig `mapstructure:"cluster"`
 	Timeout        *time.Duration          `mapstructure:"timeout"`
@@ -37,10 +44,8 @@ type poolConfig struct {
 	IdleConnTimeout     *time.Duration `mapstructure:"idleConnTimeout"`
 }
 
+// 地址、集群和签名所需的目标约束由 Pixiu 在构造客户端时统一校验。
 func (cfg *fileConfig) validate() error {
-	if cfg.BaseURL != "" && cfg.Cluster != nil {
-		return errors.New("httpcall: baseURL and cluster cannot be configured together")
-	}
 	if cfg.Timeout != nil && *cfg.Timeout < 0 {
 		return errors.New("httpcall: negative timeout")
 	}
@@ -63,13 +68,22 @@ func open(_, name string, cfg *fileConfig) error {
 		httpcall.OptLogRequests(cfg.LogRequests == nil || *cfg.LogRequests),
 		httpcall.OptLogDetails(cfg.LogDetails),
 		httpcall.OptPropagateLogID(cfg.PropagateLogID == nil || *cfg.PropagateLogID),
-		httpcall.OptResty(cfg.configure),
+	}
+	if cfg.Timeout != nil || cfg.Pool != nil {
+		opts = append(opts, httpcall.OptResty(cfg.configure))
 	}
 	if cfg.BaseURL != "" {
 		opts = append(opts, httpcall.OptBaseURL(cfg.BaseURL))
 	}
 	if cfg.Cluster != nil {
 		opts = append(opts, httpcall.OptCluster(*cfg.Cluster))
+	}
+	if sign := cfg.AppSign; sign != nil {
+		opt, err := appsign.Option(sign.AppID, sign.AppSecret)
+		if err != nil {
+			return err
+		}
+		opts = append(opts, opt)
 	}
 	_, err := httpcall.NewNamed(name, opts...)
 	return err

@@ -1,6 +1,6 @@
 # AppID 请求签名
 
-Go 调用方导入 `github.com/bpcoder16/baize/service/appauth/appsign` 即可创建带签名的 Pixiu `httpcall` 客户端，其他语言可按下述字节约定生成相同的四个请求头。调用方持有目标服务分配的 AppID 和 AppSecret。HMAC-SHA256 校验请求完整性与调用方身份，生产环境通过 HTTPS 传输。
+Go 调用方可通过 `httpcallboot` 装配签名客户端，也可将 `appsign.Option` 传给 Pixiu 的 `httpcall.New`，其他语言可按下述字节约定生成相同的四个请求头。调用方持有目标服务分配的 AppID 和 AppSecret。HMAC-SHA256 校验请求完整性与调用方身份，生产环境通过 HTTPS 传输。
 
 ## 签名协议 v1
 
@@ -23,7 +23,28 @@ AppID 匹配 `[A-Za-z0-9._-]{1,128}`。AppSecret 由 32 个随机字节编码为
 
 ## Go
 
-每个下游在初始化时创建一次客户端，后续可并发复用。每次调用通过 `client.Request(ctx)` 创建请求。客户端默认将 ctx 中已有的 `logId` 通过 `PIXIU-Log-Id` 请求头传给下游，显式设置的请求头优先。创建客户端时传入 `httpcall.OptPropagateLogID(false)` 可关闭自动透传。签名在 Resty 完成路径和正文序列化后写入，业务可直接传 JSON 对象或原始字节。
+签名组件独占 `X-App-Id`、`X-Timestamp`、`X-Nonce` 和 `X-Signature`。调用方不得自行设置这四个请求头，包括通过 `SetHeaderVerbatim` 设置。
+
+### 命名客户端
+
+把 `httpcallboot.Instances("profiles")` 加入 `Plan.Resources`，在入口配置同目录的 `httpcall.profiles.yaml` 中配置下游。省略 `appSign`、留空（`appSign:`）或写成 `appSign: null` 均不签名。`appSign: {}` 或凭证不全（如下例的空密钥）会导致启动失败。请在部署配置中填写下游分配的凭证，不要将实际密钥提交到仓库。
+
+```yaml
+baseURL: "https://profiles.example.com"
+appSign:
+  appID: "order-service"
+  appSecret: ""
+```
+
+通过 `httpcall.Named("profiles").Request(ctx)` 创建请求。脚手架选择 `--resource httpcall:profiles` 后也可使用宿主的 `httpcall.ProfilesRequest(ctx)`。资源统一回收客户端，调用方不需要装配服务端的 Redis 或 `appauthboot.Prepare`。
+
+签名实例必须配置 `baseURL` 或 `cluster`。默认透传 ctx 中已有的 logId，显式请求头优先，可设置 `propagateLogID: false` 关闭。集群健康探测不经过签名钩子，请使用 TCP 探测或无需验签的健康接口。
+
+排查签名问题时可临时开启 `logDetails`。详细日志包含未脱敏的签名头和可读取的请求、响应正文，生产环境建议保持默认值 `false`。设置 `logRequests: false` 后，调用结果日志及详情均关闭，Resty 写入 stderr 的诊断日志仍可能包含完整 URL 和查询参数。
+
+### 独立客户端
+
+原来的 `appsign.NewClient` 已移除。使用 `appsign.Option` 校验凭证并创建签名选项，放在其他选项之后。未配置 `OptBaseURL` 或 `OptCluster` 时，`httpcall.New` 返回错误。每个下游初始化一次，由创建者在退出时调用 `client.Close()`。独立客户端沿用 Pixiu 的日志和链路配置，如需透传 logId，显式启用 `OptPropagateLogID(true)`。生产环境建议关闭详细日志。
 
 ```go
 import (
@@ -35,7 +56,11 @@ import (
 )
 
 func newProfilesClient(baseURL, appID, appSecret string) (*httpcall.Client, error) {
-    return appsign.NewClient("profiles", appID, appSecret, httpcall.OptBaseURL(baseURL))
+    sign, err := appsign.Option(appID, appSecret)
+    if err != nil {
+        return nil, err
+    }
+    return httpcall.New("profiles", httpcall.OptBaseURL(baseURL), httpcall.OptPropagateLogID(true), sign)
 }
 
 func postUsers(ctx context.Context, client *httpcall.Client, ids []int64) (*resty.Response, error) {
@@ -46,9 +71,11 @@ func postUsers(ctx context.Context, client *httpcall.Client, ids []int64) (*rest
 }
 ```
 
-`appsign.NewClient` 接受 Pixiu 的 `httpcall.Option`。普通客户端只能通过 `httpcall.OptBaseURL` 设置基地址，未设置时请传入完整 URL。通过 `OptResty` 设置 `BaseURL` 或 `HostURL` 会导致构造失败。签名客户端使用 Resty 的 `PreRequestHook`，并将 3xx 响应直接返回给调用方。
+### 请求与重试
 
-Pixiu `v1.0.0` 的普通客户端只尝试一次，需移除 `OptResty` 中的自定义重试配置。多节点下游可用 `httpcall.OptCluster` 配置节点并通过相对路径请求，符合切换条件时最多切换一次。切换节点或调用方重新创建请求时，签名钩子都会生成新的 nonce。要重发相同正文，请传入可重复序列化的值或 `[]byte`。Go 的 HTTP Transport 在复用连接遇到特定网络故障时，也可能透明重发 GET 等请求，此时沿用原签名。如果服务端已占用 nonce 但响应丢失，重发可能收到 401。
+签名请求只使用相对路径，不允许指定完整 URL、SRV 或改写 Host。签名独占 Resty 的 `PreRequestHook`，在路径和正文序列化后签名。不要覆盖该钩子。客户端将 3xx 响应直接返回给调用方。
+
+普通客户端只尝试一次，不得额外配置 Resty 重试。多节点下游可用 `httpcall.OptCluster` 配置节点并通过相对路径请求，符合切换条件时最多切换一次。切换节点或调用方重新创建请求时，签名钩子都会生成新的 nonce。要重发相同正文，请传入可重复序列化的值或 `[]byte`。Go 的 HTTP Transport 在复用连接遇到特定网络故障时，也可能透明重发 GET 等请求，此时沿用原签名。如果服务端已占用 nonce 但响应丢失，重发可能收到 401。
 
 写操作需要重试时，同一笔业务在各次尝试中应使用相同的业务幂等键，例如将订单请求号放入已签名的正文。服务端应按该键去重，并将去重记录与业务变更原子提交。这样，首次操作成功但响应丢失时，使用新 nonce 的重试也只产生一次业务效果。
 

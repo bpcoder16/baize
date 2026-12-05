@@ -21,11 +21,11 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/baize/bootstrap/appauthboot"
+	"github.com/bpcoder16/baize/bootstrap/httpcallboot"
 	"github.com/bpcoder16/baize/bootstrap/redisboot"
 	"github.com/bpcoder16/baize/httpauth"
 	"github.com/bpcoder16/baize/middleware/ginappauth"
 	"github.com/bpcoder16/baize/service/appauth"
-	"github.com/bpcoder16/baize/service/appauth/appsign"
 	"github.com/bpcoder16/pixiu/infra/ginx"
 	"github.com/bpcoder16/pixiu/infra/httpcall"
 	"github.com/bpcoder16/pixiu/lifecycle"
@@ -60,19 +60,22 @@ func TestAppAuthPlan(t *testing.T) {
 	write("redis.cache.yaml", fmt.Sprintf("host: %s\nport: %s\nmaxRetries: -1\n", store.Host(), store.Port()))
 	key := strings.Repeat("ab", 32)
 	write("baize.appauth.yaml", strings.Replace(string(template), `appSecret: ""`, `appSecret: "`+key+`"`, 1))
-	client, err := appsign.NewClient("profiles", "order-service", key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 先预留地址，等 bootstrap.Run 设置好 time.Local 后再启动 HTTP 服务。
+	capture := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer capture.Close()
+	write("httpcall.profiles.yaml", fmt.Sprintf("baseURL: %q\nappSign:\n  appID: order-service\n  appSecret: %q\n", "http://"+capture.Listener.Addr().String(), key))
 
 	prepare := appauthboot.Prepare("cache")
 	plan := bootstrap.Plan{
-		Resources: []bootstrap.Resource{redisboot.Instances("cache")},
+		Resources: []bootstrap.Resource{redisboot.Instances("cache"), httpcallboot.Instances("profiles")},
 		Prepare: []bootstrap.Step{prepare, {Name: "check", Init: func(ctx context.Context, _ string, stack *lifecycle.Stack) error {
 			if err := appauthboot.Prepare("undeclared").Init(ctx, dir, stack); err == nil {
 				t.Fatal("允许借用未声明的 Redis")
 			}
-			checkRoutes(t, ctx, client, store)
+			capture.Start()
+			checkRoutes(t, ctx, httpcall.Named("profiles"), store)
 			return nil
 		}}},
 	}
@@ -117,13 +120,9 @@ func checkRoutes(t *testing.T, ctx context.Context, client *httpcall.Client, sto
 	}), func(*gin.Context) { t.Error("无权限的请求进入了 handler") })
 
 	// 取得实际出站请求的头，用同一份签名验证正文篡改与并发重放。
-	capture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer capture.Close()
 	makeHeaders := func(target string) http.Header {
 		t.Helper()
-		resp, err := client.Request(ctx).SetBody(body).Post(capture.URL + target)
+		resp, err := client.Request(ctx).SetBody(body).Post(target)
 		if err != nil {
 			t.Fatal(err)
 		}

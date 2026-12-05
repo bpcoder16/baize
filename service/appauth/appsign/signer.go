@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -18,36 +17,29 @@ import (
 	"github.com/go-resty/resty/v2"
 )
 
-// NewClient 为一个下游创建可并发复用的签名客户端。凭证在初始化时校验。
-// 默认透传当前请求的 logId，可通过 httpcall.OptPropagateLogID(false) 关闭。
-// 签名占用 Resty 的 PreRequestHook，并将重定向响应交回调用方。
-func NewClient(name, appID, appSecret string, opts ...httpcall.Option) (*httpcall.Client, error) {
+// Option 在初始化时校验凭证，为配置了 OptBaseURL 或 OptCluster 的客户端启用签名。
+// 请将其放在其他选项之后。签名独占 Resty 的 PreRequestHook，Host 校验和重定向策略由 Pixiu 统一管理。
+func Option(appID, appSecret string) (httpcall.Option, error) {
 	mac, err := appsigv1.NewMAC(appID, appSecret)
 	if err != nil {
 		return nil, err
 	}
-	sign := httpcall.OptResty(
-		func(c *resty.Client) {
-			c.GetClient().CheckRedirect = func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			}
-			c.SetPreRequestHook(
-				func(_ *resty.Client, req *http.Request) error {
-					return signRequest(req, appID, mac)
-				},
-			)
-		},
-	)
-	opts = slices.Concat([]httpcall.Option{httpcall.OptPropagateLogID(true)}, opts, []httpcall.Option{sign})
-	return httpcall.New(name, opts...)
+	configure := httpcall.OptResty(func(c *resty.Client) {
+		// 此时 Resty 已完成选址和正文序列化，每次切换节点都会重新签名。
+		c.SetPreRequestHook(func(_ *resty.Client, req *http.Request) error {
+			return signRequest(req, appID, mac)
+		})
+	})
+	requireTarget := httpcall.OptRequireConfiguredTarget()
+	return func(c *httpcall.Client) {
+		requireTarget(c)
+		configure(c)
+	}, nil
 }
 
 func signRequest(req *http.Request, appID string, mac *cryptox.HMACSHA256) error {
 	if req.Method == http.MethodConnect {
 		return errors.New("appsign: CONNECT tunnels use an authority target")
-	}
-	if req.URL.Host == "" || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
-		return errors.New("appsign: expected an absolute HTTP or HTTPS URL")
 	}
 
 	// 从 Resty 已序列化的正文副本流式计算摘要，保留待发送正文的读取位置。
@@ -61,7 +53,7 @@ func signRequest(req *http.Request, appID string, mac *cryptox.HMACSHA256) error
 			return err
 		}
 		defer func() { _ = body.Close() }()
-		if _, err := io.Copy(bodyHash, body); err != nil {
+		if _, err = io.Copy(bodyHash, body); err != nil {
 			return err
 		}
 	}
