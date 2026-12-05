@@ -50,6 +50,12 @@ func TestTopicSubscriptionsAndPush(t *testing.T) {
 	responseBody(t, jsonClient, protocol.Kind_EVENT)
 	responseBody(t, chatClient, protocol.Kind_EVENT)
 
+	if err := server.UnsubscribeTopics(first, "auction", "same", "bad*"); !errors.Is(err, ErrInvalidMessage) {
+		t.Fatalf("退订列表含非法项应整批拒绝: %v", err)
+	}
+	assertTopicPush(t, server, "auction", "same", 2)
+	responseBody(t, jsonClient, protocol.Kind_EVENT)
+	responseBody(t, pbClient, protocol.Kind_EVENT)
 	if err := server.UnsubscribeTopics(first, "auction", "same", "same", "missing"); err != nil {
 		t.Fatal(err)
 	}
@@ -198,6 +204,21 @@ func BenchmarkTopicChanges(b *testing.B) {
 					if err := server.ReplaceTopics(session, "feed", topics...); err != nil {
 						b.Fatal(err)
 					}
+				}
+			})
+			if count == 1 {
+				return // 单项增退订已由 Cycle 覆盖。
+			}
+			b.Run("Unsubscribe", func(b *testing.B) {
+				for b.Loop() {
+					if err := server.UnsubscribeTopics(session, "feed", topics...); err != nil {
+						b.Fatal(err)
+					}
+					b.StopTimer()
+					if err := server.SubscribeTopics(session, "feed", topics...); err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
 				}
 			})
 		})

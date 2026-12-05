@@ -54,13 +54,20 @@ func (s *Server) updateTopics(session *Session, namespace string, topics []strin
 	if session == nil || session.raw == nil || !validID(namespace) {
 		return ErrInvalidMessage
 	}
-	requested := make(map[string]struct{}, min(len(topics), s.config.MaxTopicsPerSession))
+	// 退订天然幂等，只需先校验整批输入。订阅和替换需要去重后计算配额。
+	var requested map[string]struct{}
+	if mode != topicUnsubscribe {
+		requested = make(map[string]struct{}, min(len(topics), s.config.MaxTopicsPerSession))
+	}
 	for _, topic := range topics {
 		if !validID(topic) {
 			return ErrInvalidMessage
 		}
+		if mode == topicUnsubscribe {
+			continue
+		}
 		requested[topic] = struct{}{}
-		if mode != topicUnsubscribe && len(requested) > s.config.MaxTopicsPerSession {
+		if len(requested) > s.config.MaxTopicsPerSession {
 			return ErrTopicLimitExceeded
 		}
 	}
@@ -84,7 +91,18 @@ func (s *Server) updateTopics(session *Session, namespace string, topics []strin
 		return websocketx.ErrClosed
 	}
 	group := index.namespaces[namespace]
-	// 增退订只查请求中的项；替换才需要找出当前 namespace 下不再保留的订阅。
+	if mode == topicUnsubscribe {
+		for _, name := range topics {
+			if group == nil || len(session.topics) == 0 {
+				break
+			}
+			if topic := group.topics[name]; topic != nil {
+				index.unsubscribe(session, topic)
+			}
+		}
+		return nil
+	}
+	// 替换时找出当前 namespace 下不再保留的订阅。
 	var removed []*topicSubscription
 	if mode == topicReplace && group != nil {
 		for topic := range session.topics {
@@ -102,19 +120,10 @@ func (s *Server) updateTopics(session *Session, namespace string, topics []strin
 		}
 	} else if group != nil {
 		for name := range requested {
-			topic := group.topics[name]
-			if _, subscribed := session.topics[topic]; !subscribed {
-				continue
-			}
-			if mode == topicUnsubscribe {
-				index.unsubscribe(session, topic)
-			} else {
+			if _, subscribed := session.topics[group.topics[name]]; subscribed {
 				delete(requested, name)
 			}
 		}
-	}
-	if mode == topicUnsubscribe {
-		return nil
 	}
 	// requested 只剩新增项，按最终集合预检配额，超限时保持原订阅。
 	if len(requested) > s.config.MaxTopicsPerSession-len(session.topics)+len(removed) {
