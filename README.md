@@ -203,6 +203,8 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 资源配置和服务配置都放在入口配置文件的同一目录。同类资源有多个实例时，在一次 `Instances("orders", "audit")` 调用中声明，每个实例各有一份配置。命令行程序用 `bootstrap.RunCLI(plan)`，已有 `context.Context` 的程序可直接调用 `bootstrap.Run(ctx, path, plan)`。
 
+每个进程只启动一份清单。`env.Init` 成功后，即使后续装配失败，退出清理也不会重置进程环境、`time.Local` 或所有命名注册表。需要重新装配时请启动新进程。锁执行器和 Realtime 服务的名称在进程内保留，停止服务或关闭后端后不要再通过这些名称发起业务调用。
+
 一次性任务可以只声明 `Resources` 和 `Prepare`，执行完成后自动退出。常驻服务收到停机信号时，先停收并排空，再逆序关闭资源，最后关闭日志。`app.yaml` 的 `disabledServices` 可以按类型或实例停用服务，例如 `nats-consumer:orders`。服务排空和资源关闭各有独立时限，默认各 30 秒。[应用配置](appconfig/doc.go) · [启动清单](bootstrap/plan.go)
 
 ### 配置与适配器
@@ -254,7 +256,12 @@ if !resp.IsSuccess() {
 
 ### 事务发件箱
 
-例如，创建订单后需要发布 `orders.created`。在写入订单的同一个数据库事务中调用 `outbox.EnqueueJetStreamTx`，事务回滚时消息也一起回滚。最外层事务提交后，可用 `outbox.SendJetStream` 主动投递，也可以交给 Cron 补偿。消费端应按业务事件做幂等处理。[事务内登记与提交后发送示例](service/outbox/doc.go)
+例如，创建订单后需要发布 `orders.created`。在写入订单的同一个数据库事务中调用 `outbox.EnqueueJetStreamTx`，事务回滚时消息也一起回滚。只在最外层事务提交成功后主动发送，或直接交给 Cron 补偿。[事务内登记与提交后发送示例](service/outbox/doc.go)
+
+- 需要等待投递结果时使用 `outbox.SendJetStream`，由宿主在关闭数据库和 NATS 前等待调用结束。
+- `outbox.SendAsyncJetStream` 每次调用都会启动独立的 goroutine 并立即返回。加锁、发布和回写共用一个 5 秒超时的 context。停机时不会等待发送完成，仍处于 `pending` 的任务由后续 Cron 补偿。
+- 限制异步入口的调用并发无法限制后台同时发送的任务数。需要严格控制主动发送并发时，宿主可用固定数量的 worker 同步调用 `outbox.SendJetStream`，也可省略主动发送，仅使用 Cron 补偿。
+- 发布已获确认但数据库回写失败时，补偿可能再次发布。消费端应按稳定的业务事件标识做幂等处理。
 
 下面的清单使用名为 `orders` 的 MySQL 实例和名为 `events` 的 NATS 实例，每 10 秒补偿一次。接入前配置好目标 Stream，在入口配置同目录准备 `mysql.orders.yaml`、`mysql-migrate.orders.yaml`、`nats.events.yaml` 和 `cron.yaml`。首次建表时在一个进程启用迁移。即使 `cron.yaml` 中的 `jobs` 为空，Outbox 在准备阶段登记的任务仍会运行。[装配参数](bootstrap/outboxboot/prepare.go)
 

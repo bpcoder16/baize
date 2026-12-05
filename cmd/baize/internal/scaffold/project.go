@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/bpcoder16/baize/internal/namepart"
 	"golang.org/x/mod/module"
 )
 
@@ -119,10 +119,8 @@ type project struct {
 	configs           []configFile        // 按选择生成的组件配置。
 }
 
-var namePart = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-
 func newProject(o Options) (*project, error) {
-	if !namePart.MatchString(o.Name) || o.Name[0] == '-' || !filepath.IsLocal(o.Name) {
+	if !namepart.Valid(o.Name) || o.Name[0] == '-' || !filepath.IsLocal(o.Name) {
 		return nil, fmt.Errorf("无效的项目名 %q", o.Name)
 	}
 	// 项目名同时用于部署包的 bin/ 和 Go 模块导入路径。
@@ -192,16 +190,17 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 		i := slices.IndexFunc(resourceTypes, func(r resourceSpec) bool {
 			return r.selector == selector
 		})
-		if i < 0 || !namePart.MatchString(name) {
+		if i < 0 || !namepart.Valid(name) {
 			return nil, fmt.Errorf("无效的资源 %q，可选 %s", raw, ResourceChoices())
 		}
 		r := resourceTypes[i]
 		key := r.selector + "." + name
 		// 生成物可能在不区分大小写的文件系统上使用。
-		if selectedNames[strings.ToLower(key)] {
+		folded := strings.ToLower(key)
+		if selectedNames[folded] {
 			return nil, fmt.Errorf("资源配置重名 %q", key)
 		}
-		selectedNames[strings.ToLower(key)] = true
+		selectedNames[folded] = true
 		// 同版本 ES 声明合并到首次出现的组，组内保留实例的输入顺序。
 		variants := groups[r.Kind]
 		groupIndex := slices.IndexFunc(variants, func(group instanceGroup) bool { return group.spec == r })
@@ -250,7 +249,7 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 		i := slices.IndexFunc(serviceTypes, func(s serviceSpec) bool {
 			return s.kind == kind
 		})
-		if i < 0 || serviceTypes[i].named != named || named && !namePart.MatchString(name) {
+		if i < 0 || serviceTypes[i].named != named || named && !namepart.Valid(name) {
 			return fmt.Errorf("无效的服务 %q，可选 %s", raw, ServiceChoices())
 		}
 		if slices.ContainsFunc(p.ServiceNames, func(s string) bool {

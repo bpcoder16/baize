@@ -33,7 +33,9 @@ type Authenticator struct {
 	// 使用自定义失败处理函数时可省略。
 	Challenge string
 	// Authenticate 仅在确实缺少凭证时返回零身份、false、nil。
-	// 已提供凭证时返回验证后的身份、true、nil，或返回错误。任何错误都会中止请求。
+	// 验证成功时返回含非空白 UserID 的身份、true、nil，Scheme 由路由绑定。
+	// 已提供但无效的凭证应返回 ErrInvalidCredentials，依赖故障保留原始错误。
+	// 任何错误都会中止请求，Optional 也不能把验证失败降级为游客。
 	Authenticate func(r *http.Request) (principal Principal, present bool, err error)
 }
 

@@ -38,32 +38,27 @@ func (p Page[T]) Register(handler func(*gin.Context, T)) Registration {
 // Build 使用当前活动密钥生成分享链接的 s 参数值，可直接传给 [Open]。失败时返回空串。
 // ownerID 由业务校验归属后提供，同一页面允许多次分享。
 func (p Page[T]) Build(ownerID string, req T) (string, error) {
-	return p.buildToken(active.Load(), ownerID, req)
+	return p.build(ownerID, req, false)
 }
 
 // BuildURL 使用当前活动密钥构造长期分享链接，失败时返回空串。
 // 服务已装配但未配置 pageURL 时返回 [ErrMissingPageURL]。
 // ownerID 由业务校验归属后提供，同一页面允许多次分享。
 func (p Page[T]) BuildURL(ownerID string, req T) (string, error) {
-	s := active.Load()
-	if s != nil && s.pageURL == nil {
-		return "", ErrMissingPageURL
-	}
-	token, err := p.buildToken(s, ownerID, req)
-	if err != nil {
-		return "", err
-	}
-	// 协议、密钥 ID 和 URL 安全的密文均无需额外转义。
-	link := s.pageURL.prefix + token + s.pageURL.suffix
-	if len(link) > maxURLBytes {
-		return "", ErrURLTooLong
-	}
-	return link, nil
+	return p.build(ownerID, req, true)
 }
 
-func (p Page[T]) buildToken(s *service, ownerID string, req T) (string, error) {
+func (p Page[T]) build(ownerID string, req T, fullURL bool) (string, error) {
+	s := active.Load()
 	if s == nil {
 		return "", ErrUnavailable
+	}
+	var page pageTemplate
+	if fullURL {
+		if s.pageURL == nil {
+			return "", ErrMissingPageURL
+		}
+		page = *s.pageURL
 	}
 	r, ok := s.pages[string(p)]
 	if !ok || r.requestType != reflect.TypeFor[T]() {
@@ -84,7 +79,16 @@ func (p Page[T]) buildToken(s *service, ownerID string, req T) (string, error) {
 	if _, err = decodeRequest[T](raw, s.validator); err != nil {
 		return "", err
 	}
-	return s.encryptToken(string(p), ownerID, raw)
+	ciphertext, err := s.encryptPayload(string(p), ownerID, raw)
+	if err != nil {
+		return "", err
+	}
+	// 密文已是 URL 安全格式，直接生成最终结果，无需先拼出中间 token。
+	result := page.prefix + protocol + "." + s.activeKeyID + "." + ciphertext + page.suffix
+	if len(result) > maxURLBytes {
+		return "", ErrURLTooLong
+	}
+	return result, nil
 }
 
 func decodeRequest[T any](raw json.RawMessage, validator binding.StructValidator) (T, error) {

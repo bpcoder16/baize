@@ -1,9 +1,6 @@
 package display
 
-import (
-	"strings"
-	"unicode/utf8"
-)
+import "unicode/utf8"
 
 // MaskName 对展示名称脱敏，按Unicode码点计数，空值和单字符原样返回，双字符只隐藏尾字。
 // 三字符及以上保留首尾，中间分别使用1个、2个、最多3个符号；不裁剪空白或推断姓氏。
@@ -14,18 +11,35 @@ func MaskName(value string, symbols ...string) string {
 	if len(symbols) > 0 && symbols[0] != "" && utf8.ValidString(symbols[0]) {
 		symbol = symbols[0]
 	}
-	if !utf8.ValidString(value) {
-		return symbol
+	// 最多只需四个码点确定遮盖长度，剩余部分仍须完整校验。
+	var firstEnd, lastStart, count int
+	for i := 0; i < len(value); {
+		r, size := utf8.DecodeRuneInString(value[i:])
+		if r == utf8.RuneError && size == 1 {
+			return symbol
+		}
+		if i == 0 {
+			firstEnd = size
+		}
+		lastStart = i
+		count++
+		i += size
+		if count == 4 && i < len(value) {
+			if !utf8.ValidString(value[i:]) {
+				return symbol
+			}
+			_, lastSize := utf8.DecodeLastRuneInString(value)
+			return value[:firstEnd] + symbol + symbol + symbol + value[len(value)-lastSize:]
+		}
 	}
-	count := utf8.RuneCountInString(value)
-	if count <= 1 {
+	switch count {
+	case 0, 1:
 		return value
+	case 2:
+		return value[:firstEnd] + symbol
+	case 3:
+		return value[:firstEnd] + symbol + value[lastStart:]
+	default:
+		return value[:firstEnd] + symbol + symbol + value[lastStart:]
 	}
-	_, firstSize := utf8.DecodeRuneInString(value)
-	if count == 2 {
-		return value[:firstSize] + symbol
-	}
-	_, lastSize := utf8.DecodeLastRuneInString(value)
-	// 限制符号数量，长名称只展示首尾，不通过星号数量继续暴露原始长度。
-	return value[:firstSize] + strings.Repeat(symbol, min(count-2, 3)) + value[len(value)-lastSize:]
 }

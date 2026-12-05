@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/bpcoder16/baize/constant"
+	"github.com/bpcoder16/baize/internal/namepart"
 	"github.com/bpcoder16/pixiu/infra/configx"
 	"github.com/bpcoder16/pixiu/infra/env"
 )
@@ -24,8 +24,6 @@ type Config struct {
 	// ResourceCloseTimeout 是整个资源栈共享的关闭期限，零值由 bootstrap.Run 按 30 秒处理。
 	ResourceCloseTimeout time.Duration `mapstructure:"resourceCloseTimeout"`
 }
-
-var instanceName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // Load 按文件后缀严格解码 YAML、TOML 或 JSON，校验关闭期限和服务禁用规则。
 // 配置目录取入口文件的绝对父目录，符号链接使用链接所在目录。
@@ -52,7 +50,7 @@ func Load(path string) (*Config, error) {
 		if !constant.IsServiceType(kind) {
 			return nil, fmt.Errorf("appconfig: %q disabledServices[%d]: unknown service type in %q", abs, i, rule)
 		}
-		if named && !instanceName.MatchString(name) {
+		if named && !namepart.Valid(name) {
 			return nil, fmt.Errorf("appconfig: %q disabledServices[%d]: invalid instance name in %q", abs, i, rule)
 		}
 	}

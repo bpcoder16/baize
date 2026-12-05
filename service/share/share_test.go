@@ -416,6 +416,9 @@ func TestBuildTokenAtSizeLimit(t *testing.T) {
 	if err != nil || len(token) != 2048 {
 		t.Fatalf("Build: len=%d, err=%v", len(token), err)
 	}
+	if link, err := productV2.BuildURL("owner", req); link != "" || !errors.Is(err, share.ErrURLTooLong) {
+		t.Fatalf("token 已占满预算，完整链接应超限: len=%d, err=%v", len(link), err)
+	}
 	assertOpen(t, token, req.SKU)
 
 	req.SKU += "x"

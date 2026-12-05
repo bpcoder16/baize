@@ -39,21 +39,16 @@ func prepareLogConfig(cfg appconfig.LogConfig, appName string) (appconfig.LogCon
 	if appName == "." || appName == ".." {
 		return cfg, fmt.Errorf("env.appName: invalid log directory name %q", appName)
 	}
-	// 先校验所有名字及其分流文件名，避免同一路径被多个 Writer 打开。
-	paths := make(map[string]bool)
-	for _, name := range append([]string{""}, cfg.Names...) {
-		if name != "" {
-			if err := validateLogFilePart(name); err != nil {
-				return cfg, fmt.Errorf("log.names: %w", err)
-			}
+	// 所有 Logger 使用相同的分流后缀，空名由默认 Logger 占用。
+	seen := make(map[string]bool, len(cfg.Names))
+	for _, name := range cfg.Names {
+		if name == "" || seen[name] {
+			return cfg, fmt.Errorf("log.names: duplicate log file %q", logFileName(name, "info"))
 		}
-		for _, suffix := range []string{"info", "debug", "wf"} {
-			path := logFileName(name, suffix)
-			if paths[path] {
-				return cfg, fmt.Errorf("log.names: duplicate log file %q", path)
-			}
-			paths[path] = true
+		if err := validateLogFilePart(name); err != nil {
+			return cfg, fmt.Errorf("log.names: %w", err)
 		}
+		seen[name] = true
 	}
 	return cfg, nil
 }

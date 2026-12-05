@@ -21,27 +21,25 @@ func Register(w *Worker) (func() error, error) {
 	if w == nil || w.store == nil {
 		return nil, ErrInvalidArgument
 	}
-	if w.handlerType == constant.NatsJetStream {
+	kind := w.handlerType
+	if kind == constant.NatsJetStream {
 		if _, ok := w.handler.(resourceResolver); !ok {
 			return nil, fmt.Errorf("%w: JetStream handler must resolve its publish targets", ErrInvalidArgument)
 		}
 	}
 	workersMu.Lock()
 	defer workersMu.Unlock()
-	if _, exists := workers[w.handlerType]; exists {
-		return nil, fmt.Errorf("outbox: worker already registered for %q", w.handlerType)
+	if _, exists := workers[kind]; exists {
+		return nil, fmt.Errorf("outbox: worker already registered for %q", kind)
 	}
-	workers[w.handlerType] = w
+	workers[kind] = w
 	// 同一个 Worker 可在撤销后重新登记，旧回收函数只执行一次。
-	var once sync.Once
-	return func() error {
-		once.Do(func() {
-			workersMu.Lock()
-			defer workersMu.Unlock()
-			delete(workers, w.handlerType)
-		})
+	return sync.OnceValue(func() error {
+		workersMu.Lock()
+		defer workersMu.Unlock()
+		delete(workers, kind)
 		return nil
-	}, nil
+	}), nil
 }
 
 func workerFor(handlerType constant.OutboxHandlerType) (*Worker, error) {

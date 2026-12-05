@@ -52,7 +52,7 @@ func validOwner(owner string) bool {
 		strings.TrimSpace(owner) == owner && strings.IndexFunc(owner, unicode.IsControl) < 0
 }
 
-func (s *service) encryptToken(name, owner string, request json.RawMessage) (string, error) {
+func (s *service) encryptPayload(name, owner string, request json.RawMessage) (string, error) {
 	now := time.Now().Unix()
 	payload, err := json.Marshal(envelope{
 		CreatedAt:   &now,
@@ -67,15 +67,7 @@ func (s *service) encryptToken(name, owner string, request json.RawMessage) (str
 		return "", ErrURLTooLong
 	}
 	id := s.activeKeyID
-	ciphertext, err := s.keys[id].EncryptToken(payload, purposePrefix+id)
-	if err != nil {
-		return "", err
-	}
-	token := protocol + "." + id + "." + ciphertext
-	if len(token) > maxURLBytes {
-		return "", ErrURLTooLong
-	}
-	return token, nil
+	return s.keys[id].EncryptToken(payload, purposePrefix+id)
 }
 
 // Open 在当前 Gin 请求中同步调用指定页面的 handler。分发前失败仅返回错误，

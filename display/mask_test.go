@@ -32,6 +32,8 @@ func TestMaskName(t *testing.T) {
 		{"组合音标按码点计数", "e\u0301", "e*"},
 		{"复合表情按码点计数", "👩\u200d💻", "👩*💻"},
 		{"合法替换字符", "\uFFFD", "\uFFFD"},
+		{"长名称含合法替换字符", "张三四五\uFFFD", "张***\uFFFD"},
+		{"超过遮盖上限仍检查编码", "张三四五六\xff七", "*"},
 		{"非法首字节", "\xff张三", "*"},
 		{"非法中间字节", "张\xff三", "*"},
 		{"非法尾字节", "张三\xff", "*"},
@@ -66,6 +68,19 @@ func TestMaskNameCustomSymbol(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := display.MaskName(tc.value, tc.symbols...); got != tc.want {
 				t.Fatalf("MaskName(%q, %q) = %q, want %q", tc.value, tc.symbols, got, tc.want)
+			}
+		})
+	}
+}
+
+func BenchmarkMaskName(b *testing.B) {
+	for _, tc := range []struct{ name, value string }{
+		{"Two", "张三"}, {"Four", "欧阳娜娜"}, {"ASCII", "Alexander"},
+		{"Long", strings.Repeat("名", 256)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			for b.Loop() {
+				display.MaskName(tc.value)
 			}
 		})
 	}

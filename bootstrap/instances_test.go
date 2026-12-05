@@ -12,6 +12,19 @@ import (
 	"github.com/bpcoder16/pixiu/lifecycle"
 )
 
+func TestValidNamePart(t *testing.T) {
+	for _, name := range []string{"A_z-09", "0", "-", "_"} {
+		if !bootstrap.ValidNamePart(name) {
+			t.Errorf("合法名称被拒绝 %q", name)
+		}
+	}
+	for _, name := range []string{"", "a.b", "a:b", "../a", "a\\b", " a", "a\n", "中文", "\xff"} {
+		if bootstrap.ValidNamePart(name) {
+			t.Errorf("非法名称被接受 %q", name)
+		}
+	}
+}
+
 func TestNamedInstances(t *testing.T) {
 	type settings struct {
 		Value string `mapstructure:"value"`

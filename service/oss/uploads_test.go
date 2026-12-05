@@ -67,6 +67,12 @@ func TestBindBuckets(t *testing.T) {
 			bucketTypes: []string{"public"},
 			wantErr:     `oss: scene "public" requires bucket "public"`,
 		},
+		{
+			name:        "unknown bucket",
+			clients:     BucketClients{Public: publicClient, Private: privateClient},
+			bucketTypes: []string{"unknown"},
+			wantErr:     `oss: scene "unknown" requires bucket "unknown"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scenes := make(map[string]Scene, len(tc.bucketTypes))
