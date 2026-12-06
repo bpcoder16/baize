@@ -23,10 +23,12 @@ propagateLogID: true  # 默认透传已有 logId。
 #   appSecret: ""  # 64 位十六进制字符串，保留引号
 
 # 每个实例独立使用连接池。省略的字段沿用 Resty 设置，以下数值为示例。
+# HTTPS 默认协商 HTTP/2 或 HTTP/1.1，明文 HTTP 默认使用 HTTP/1.1。
+# 连接数按物理连接计算。HTTP/1.1 同一连接依次处理请求，HTTP/2 可在同一连接上并发处理多个请求。
 pool:
   maxIdleConns: 100        # 所有目标合计的最大空闲连接数，0 表示不限
   maxIdleConnsPerHost: 10  # 每个目标的最大空闲连接数，0 使用 net/http 默认值
-  maxConnsPerHost: 50      # 每个目标的连接总数上限，0 表示不限
+  maxConnsPerHost: 50      # 每个目标的物理连接总数上限，含拨号中、使用中和空闲连接，0 表示不限
   idleConnTimeout: "90s"   # 空闲连接超时，0s 表示不按空闲时间回收
 
 # 集群模式请删除上方 baseURL 并取消下列注释。

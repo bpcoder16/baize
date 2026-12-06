@@ -3,8 +3,10 @@ package httpcallboot
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +20,75 @@ import (
 	"github.com/bpcoder16/pixiu/infra/httpcall"
 	"github.com/bpcoder16/pixiu/lifecycle"
 	"github.com/bpcoder16/pixiu/logit"
+	"github.com/go-resty/resty/v2"
 )
+
+func TestPoolSingleConnection(t *testing.T) {
+	for _, proto := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		t.Run(proto, func(t *testing.T) {
+			release := make(chan struct{})
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/hold" {
+					w.Header().Set("X-Peer", r.RemoteAddr)
+					w.(http.Flusher).Flush()
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				_, _ = io.WriteString(w, r.RemoteAddr)
+			}))
+			server.EnableHTTP2 = proto == "HTTP/2.0"
+			server.StartTLS()
+			defer server.Close()
+
+			limit := 1
+			cfg := fileConfig{Pool: &poolConfig{MaxConnsPerHost: &limit}}
+			client, err := httpcall.New("pool", httpcall.OptBaseURL(server.URL),
+				httpcall.OptLogRequests(false), httpcall.OptResty(func(r *resty.Client) {
+					// 只信任测试证书，协议协商沿用 Resty 的 Transport 设置。
+					roots := server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+					r.SetTLSClientConfig(&tls.Config{RootCAs: roots})
+					cfg.configure(r)
+				}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			held, err := client.Request(ctx).SetDoNotParseResponse(true).Get("/hold")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer held.RawBody().Close()
+			if held.Proto() != proto {
+				t.Fatalf("协商协议 = %s，期望 %s", held.Proto(), proto)
+			}
+
+			// HTTP/1.1 必须等第一个响应结束，HTTP/2 可在该流结束前复用同一连接。
+			if !server.EnableHTTP2 {
+				waitCtx, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+				defer stop()
+				if _, err := client.Request(waitCtx).Get("/queued"); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("等待唯一连接应超时，实际错误 = %v", err)
+				}
+				close(release)
+				if _, err := io.Copy(io.Discard, held.RawBody()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			resp, err := client.Request(ctx).Get("/reuse")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Proto() != proto || resp.String() != held.Header().Get("X-Peer") {
+				t.Fatalf("未复用同一连接: %s %s，首次地址 %s", resp.Proto(), resp, held.Header().Get("X-Peer"))
+			}
+		})
+	}
+}
 
 func TestInstances(t *testing.T) {
 	// CloseAll 后进程级注册表不可重开，各组测试独立启动。
