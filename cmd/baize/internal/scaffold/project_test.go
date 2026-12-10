@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -631,6 +632,94 @@ func services() []baize.Service {
 			placeholder, err := os.ReadFile(filepath.Join(dir, "internal/service/.gitkeep"))
 			if err != nil || len(placeholder) != 0 {
 				t.Fatalf("expected an empty internal/service/.gitkeep, got %q (%v)", placeholder, err)
+			}
+		})
+	}
+}
+
+func TestOpenRestyHealthcheck(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		services []string
+		checks   []string
+	}{
+		{"empty", nil, nil},
+		{"background", []string{"cron", "nats-consumer:events"}, nil},
+		{"http", []string{"http"}, []string{`check("order_service_http", "order-service", "/ready", 200)`}},
+		{"realtime", []string{"realtime:app"}, []string{`check("order_service_ws_app", "order-service", "/ready", 204)`}},
+		{"mixed", []string{"realtime:foo-bar", "http", "cron", "realtime:foo_bar"}, []string{
+			`check("order_service_http", "order-service", "/ready", 200)`,
+			`check("order_service_ws_foo-bar", "order-service", "/ready", 204)`,
+			`check("order_service_ws_foo_bar", "order-service", "/ready", 204)`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := newProject(Options{Name: "order-service", Resources: []string{"nats:events"}, Services: tc.services})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := p.render(dir, "../../../..", "v1.0.0"); err != nil {
+				t.Fatal(err)
+			}
+			read := func(name string) string {
+				t.Helper()
+				b, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(b)
+			}
+			if strings.Contains(read("README.md"), "deploy/openresty/README.md") != (len(tc.checks) > 0) {
+				t.Error("unexpected OpenResty documentation link")
+			}
+			if len(tc.checks) == 0 {
+				if _, err := os.Stat(filepath.Join(dir, "deploy/openresty")); !os.IsNotExist(err) {
+					t.Errorf("unexpected deploy/openresty (%v)", err)
+				}
+				return
+			}
+			lua := read("deploy/openresty/healthcheck.lua")
+			if strings.Count(lua, "\ncheck(") != len(tc.checks) || !strings.Contains(lua, strings.Join(tc.checks, "\n")) {
+				t.Errorf("unexpected checks:\n%s", lua)
+			}
+			if !strings.Contains(lua, "PIXIU-Log-Id: gateway-probe") || !strings.Contains(read("deploy/openresty/README.md"), "init_worker_by_lua") {
+				t.Error("missing probe header or gateway setup instructions")
+			}
+			http := read("deploy/openresty/http.conf")
+			for _, want := range []string{"lua/order-service/healthcheck.lua", "listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()", "log_format baize_access", "$upstream_http_pixiu_log_id"} {
+				if !strings.Contains(http, want) {
+					t.Errorf("http.conf missing %q", want)
+				}
+			}
+			if strings.Contains(http, "$request ") || strings.Contains(http, "$request_uri") || strings.Contains(http, "$http_referer") {
+				t.Error("access log may expose query parameters")
+			}
+			upstreams := read("deploy/openresty/upstream.conf")
+			locations := read("deploy/openresty/location.conf")
+			if strings.Count(upstreams, "upstream ") != len(tc.checks) || strings.Count(locations, "location ") != len(tc.checks) {
+				t.Error("each probe needs one upstream and one location")
+			}
+			port := 8889
+			for _, service := range tc.services {
+				group, route, listen := "order_service_http", "/v1/", 8888
+				if name, ok := strings.CutPrefix(service, "realtime:"); ok {
+					group, route, listen = "order_service_ws_"+name, "= /ws/"+name, port
+					port++
+					if !strings.Contains(read("conf.example/realtime."+name+".yaml"), fmt.Sprintf("127.0.0.1:%d", listen)) {
+						t.Errorf("unexpected port for %s", service)
+					}
+				} else if service != "http" {
+					continue
+				}
+				if !strings.Contains(upstreams, fmt.Sprintf("upstream %s {\n    server 10.0.0.11:%d ", group, listen)) ||
+					!strings.Contains(locations, "location "+route+" {\n    proxy_pass http://"+group+";") {
+					t.Errorf("incorrect proxy mapping for %s", service)
+				}
+			}
+			if strings.Count(locations, "proxy_next_upstream off;") != port-8889 ||
+				strings.Count(locations, "proxy_set_header PIXIU-Log-Id $request_id;") != len(tc.checks) {
+				t.Error("unexpected handshake retry or trace header configuration")
 			}
 		})
 	}

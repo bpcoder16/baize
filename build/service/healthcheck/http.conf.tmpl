@@ -1,0 +1,33 @@
+# 在 http 块内引入一次。多项目共用网关时，合并到同一个 worker 初始化入口。
+lua_package_path "$prefix/lua/?.lua;$prefix/lua/?/init.lua;;";
+lua_shared_dict healthcheck 1m;
+lua_socket_log_errors off;
+init_worker_by_lua_file lua/[[.Name]]/healthcheck.lua;
+
+map $http_upgrade $baize_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# 路径不含查询参数，避免将握手票据写入访问日志。
+log_format baize_access
+    '$time_iso8601 - $request_time - $status - '
+    '$request_method $uri $server_protocol - '
+    '[$body_bytes_sent] - $upstream_addr - $upstream_status - '
+    '$upstream_connect_time - $upstream_response_time - $remote_addr - '
+    'request_id=$request_id - log_id=$upstream_http_pixiu_log_id';
+
+server {
+    listen 127.0.0.1:18080;
+
+    location = /__upstream_health {
+        allow 127.0.0.1;
+        deny all;
+        default_type text/plain;
+        content_by_lua_block {
+            local hc = require "resty.upstream.healthcheck"
+            ngx.say("Nginx Worker PID: ", ngx.worker.pid())
+            ngx.print(hc.status_page())
+        }
+    }
+}

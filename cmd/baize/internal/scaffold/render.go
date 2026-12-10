@@ -75,6 +75,22 @@ func (p *project) render(dir, baizeDir, version string) error {
 	if renderErr := p.renderTree(dir, "base"); renderErr != nil {
 		return renderErr
 	}
+	if p.Features["http"] || p.Features["realtime"] {
+		// 网关资产与示例配置取自同一版本，独立于应用部署包。
+		source := os.DirFS(filepath.Join(baizeDir, "build/service/healthcheck"))
+		doc, err := fs.ReadFile(source, "README.md")
+		if err != nil {
+			return err
+		}
+		if err := writeFile(dir, "deploy/openresty/README.md", doc); err != nil {
+			return err
+		}
+		for _, name := range []string{"healthcheck.lua", "http.conf", "upstream.conf", "location.conf"} {
+			if err := renderFile(source, dir, name+".tmpl", "deploy/openresty/"+name, p); err != nil {
+				return err
+			}
+		}
+	}
 	for _, database := range p.Databases {
 		group, file := "database", "db.go"
 		switch database.Kind {
@@ -85,7 +101,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 		}
 		src := path.Join("templates", group, file+".tmpl")
 		dest := path.Join("internal/infra", database.Kind, file)
-		if renderErr := renderFile(dir, src, dest, database); renderErr != nil {
+		if renderErr := renderFile(templates, dir, src, dest, database); renderErr != nil {
 			return renderErr
 		}
 	}
@@ -100,7 +116,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 			src = path.Join("templates", client.Kind, "client.go.tmpl")
 		}
 		dest := path.Join("internal/infra", client.Kind, "client.go")
-		if renderErr := renderFile(dir, src, dest, client); renderErr != nil {
+		if renderErr := renderFile(templates, dir, src, dest, client); renderErr != nil {
 			return renderErr
 		}
 	}
@@ -118,11 +134,16 @@ func (p *project) render(dir, baizeDir, version string) error {
 			stem += "_handlers"
 		}
 		dest := path.Join("internal/realtime/router", stem+".go")
-		if renderErr := renderFile(dir, "templates/realtime-router/handlers.go.tmpl", dest, instance); renderErr != nil {
+		if renderErr := renderFile(templates, dir, "templates/realtime-router/handlers.go.tmpl", dest, instance); renderErr != nil {
 			return renderErr
 		}
 	}
 	return nil
+}
+
+// 仅规范化项目名前缀，保留实例名以区分 foo-bar 和 foo_bar。
+func (p *project) UpstreamPrefix() string {
+	return strings.ReplaceAll(p.Name, "-", "_")
 }
 
 func formatResourceCall(name string, args []string) string {
@@ -149,12 +170,12 @@ func (p *project) renderTree(dir, group string) error {
 		if dest == "gitignore" {
 			dest = ".gitignore"
 		}
-		return renderFile(dir, src, dest, p)
+		return renderFile(templates, dir, src, dest, p)
 	})
 }
 
-func renderFile(dir, src, dest string, values any) error {
-	data, err := templates.ReadFile(src)
+func renderFile(source fs.FS, dir, src, dest string, values any) error {
+	data, err := fs.ReadFile(source, src)
 	if err != nil {
 		return err
 	}

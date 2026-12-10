@@ -103,6 +103,12 @@ type configFile struct {
 	port   int    // 分配给 Realtime 实例的监听端口，仅用于 Realtime 配置。
 }
 
+// realtimeInstance 让网关和应用配置共用脚手架分配的端口。
+type realtimeInstance struct {
+	namedInstance
+	Port int
+}
+
 // project 汇总校验后的项目选项和生成文件所需的数据。
 type project struct {
 	Options                               // 项目名和传入的组件选项。
@@ -113,7 +119,7 @@ type project struct {
 	ResourceCalls     []string            // 写入启动清单的资源构造调用。
 	Databases         []resourceInstances // 按类型生成数据库访问函数和仓储会话。
 	clients           []resourceInstances // 每类资源生成一份命名客户端访问文件。
-	RealtimeInstances []namedInstance     // 生成 Realtime 实例的工厂、路由和访问函数。
+	RealtimeInstances []realtimeInstance  // 生成 Realtime 实例的工厂、路由和访问函数。
 	ServiceNames      []string            // 服务在启动清单中的名称，命名服务带实例名。
 	ServiceCalls      []string            // 写入启动清单的服务构造调用。
 	configs           []configFile        // 按选择生成的组件配置。
@@ -283,7 +289,7 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 			}
 			// 路由文件名使用小写前缀，避免大小写不敏感的文件系统上重名。
 			instance := nextInstance(name, realtimePrefixes, true)
-			p.RealtimeInstances = append(p.RealtimeInstances, instance)
+			p.RealtimeInstances = append(p.RealtimeInstances, realtimeInstance{namedInstance: instance, Port: port})
 			call = fmt.Sprintf("realtimeboot.Service(realtimeinfra.%sName, realtime.New%sServer)", instance.Prefix, instance.Prefix)
 			p.configs = append(p.configs, configFile{sample: "realtime.app", name: "realtime." + name, port: port})
 			port++

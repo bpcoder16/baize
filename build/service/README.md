@@ -8,6 +8,8 @@ Linux amd64 的生产包和测试包都附带 `bin/deploy_local_node.sh`。在�
 
 ## 配置探针
 
+首次接入请按[OpenResty 反向代理与主动健康检查](healthcheck/README.md)配置网关并验证摘流和恢复。`baize new` 为选择了 HTTP 或 Realtime 的项目生成 `deploy/openresty/`，网关文件不随应用打包。在网关的 `http` 块中引入公共 `http.conf` 和各项目的 `upstream.conf`，在业务 `server` 中引入 `location.conf`。单节点发布脚本使用固定等待时间，不查询网关状态。
+
 Gin 和每个启用的 Realtime 实例都内置 `/health` 和 `/ready`。**升级时请删除 `conf/gin.yaml` 和 `conf/realtime.<实例名>.yaml` 中的 `drainProbes` 键**，包括值为 `true` 的旧配置。保留该键会触发未知字段错误。宿主自定义路由应避开这两个路径。配置远端 OpenResty 主动探测每个对外端口的 `GET /ready`。可接流时 Gin 返回 200，Realtime 返回 204，摘流时都返回 503。Gin 启用 `requireLogID` 时，网关探测请求也要携带 `PIXIU-Log-Id`。首次使用前应先让线上节点运行支持探针的版本，并确认 OpenResty 已开始探测。
 
 部署主机需要 Bash、curl 和支持 `-s KILL` 的 `timeout` 命令。`control` 使用 `timeout` 将健康地址发现也限制在启动时限内。Baize CLI 读取 `conf/app.yaml`，根据实际启用的服务，从 `http.yaml` 和各 Realtime 实例配置的 `addr` 生成健康地址。可在部署根目录单独查看清单，每行包含服务名和 URL，以制表符分隔。

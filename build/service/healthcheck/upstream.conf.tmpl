@@ -1,0 +1,11 @@
+# 在 http 块内引入。上线前将示例地址替换为网关可达的实际节点地址。
+[[if index .Features "http"]]upstream [[.UpstreamPrefix]]_http {
+    server 10.0.0.11:8888 max_fails=0;
+    server 10.0.0.12:8888 max_fails=0;
+    keepalive 64;
+}
+[[end]][[range .RealtimeInstances]]upstream [[$.UpstreamPrefix]]_ws_[[.Name]] {
+    server 10.0.0.11:[[.Port]] max_fails=0;
+    server 10.0.0.12:[[.Port]] max_fails=0;
+}
+[[end -]]

@@ -1,0 +1,25 @@
+local hc = require "resty.upstream.healthcheck"
+
+local function check(upstream, host, path, status)
+    local ok, err = hc.spawn_checker({
+        shm = "healthcheck",
+        upstream = upstream,
+        type = "http",
+        http_req = "GET " .. path .. " HTTP/1.0\r\nHost: " .. host
+                   .. "\r\nPIXIU-Log-Id: gateway-probe\r\n\r\n",
+        interval = 1000,
+        timeout = 800,
+        fall = 2,
+        rise = 2,
+        valid_statuses = { status },
+        concurrency = 10,
+    })
+    if not ok then
+        ngx.log(ngx.ERR, "failed to spawn ", upstream, " health checker: ", err)
+    end
+end
+
+-- 每个对外监听端口对应一个 upstream，按网关配置调整组名和 Host。
+[[if index .Features "http"]]check("[[.UpstreamPrefix]]_http", "[[.Name]]", "/ready", 200)
+[[end]][[range .RealtimeInstances]]check("[[$.UpstreamPrefix]]_ws_[[.Name]]", "[[$.Name]]", "/ready", 204)
+[[end -]]
