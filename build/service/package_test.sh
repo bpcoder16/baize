@@ -66,6 +66,7 @@ cmp output/bin/example release/bin/example
 cmp output-test/bin/example test/bin/example
 for out in release test; do
     diff -r conf.example "$out/conf.example"
+    [[ ! -e "$out/deploy/openresty" ]]
     [[ -x "$out/bin/control" && -x "$out/bin/supervise" && -d "$out/status/example" ]]
     cmp "$template/supervise" "$out/bin/supervise"
     [[ -x "$out/bin/deploy_local_node.sh" ]]
@@ -74,6 +75,17 @@ for out in release test; do
     cmp "$template/sync_files.sh" "$out/bin/sync_files.sh"
     "$out/bin/sync_files.sh" --help >/dev/null 2>&1
     grep -Fxq example "$out/bin/.binary-name"
+done
+
+# 只交付宿主维护的网关目录，保留自定义文件、隐藏文件和空目录。
+mkdir -p deploy/openresty/includes/empty
+printf 'check("custom_http", "custom", "/ready", 200)\n' > deploy/openresty/healthcheck.lua
+printf 'keepalive 32;\n' > deploy/openresty/includes/custom.conf
+touch deploy/openresty/.example deploy/unrelated.txt
+run_make -j2 package package-test
+for out in output output-test; do
+    diff -r deploy/openresty "$out/deploy/openresty"
+    [[ ! -e "$out/deploy/unrelated.txt" ]]
 done
 
 # 单独编译以请求的平台为准，只有测试版携带文档标签。

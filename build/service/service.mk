@@ -109,6 +109,10 @@ package-test: build-test
 package package-test:
 	mkdir -p "$(out)/conf.example" "$(out)/log" "$(out)/status/$$BINARY_NAME"
 	cp -R conf.example/. "$(out)/conf.example/"
+	@if [ -d deploy/openresty ]; then \
+		mkdir -p "$(out)/deploy/openresty" && \
+		cp -R deploy/openresty/. "$(out)/deploy/openresty/"; \
+	fi
 	install -m 755 "$$BAIZE_TEMPLATE/control" "$$BAIZE_TEMPLATE/supervise" "$$BAIZE_TEMPLATE/deploy_local_node.sh" "$$BAIZE_TEMPLATE/sync_files.sh" "$(out)/bin/"
 	printf '%s\n' "$$BINARY_NAME" > "$(out)/bin/.binary-name"
 else

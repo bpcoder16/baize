@@ -162,6 +162,8 @@ cp -n "$baize_dir/build/service/Makefile" ./Makefile
 | `make package-test` | 先生成文档，再使用 `with_openapi` 输出测试包到 `output-test/` |
 | `make openapi` | 仅生成文档到宿主的 `openapi/` |
 
+如果宿主有 `deploy/openresty/`，`make package` 和 `make package-test` 会将其原样复制到各自输出目录的 `deploy/openresty/`，缺失时跳过。打包不会重新生成配置或重载网关。
+
 也可以单独运行各阶段。`make check-release` 检查生产编译依赖中是否含有 Swag。`make build-release` 先执行这项检查，再编译生产程序。
 `make build-test` 先执行 `openapi`，再编译带文档的程序。两个编译目标分别将程序写入对应输出目录的 `bin/`，控制程序和示例配置在组包阶段安装。
 

@@ -18,7 +18,9 @@
 | `location.conf` | 对应站点的 `server {}` 内 | 业务路径、日志路径、代理头和超时 |
 | `healthcheck.lua` | 网关运行前缀下的 `lua/<项目名>/` | 组名、Host、就绪路径和成功码 |
 
-网关文件独立部署，应用的 `make package` 和 `make package-test` 不包含它们。升级 Baize 依赖不会刷新宿主副本。存量项目可在临时父目录用相同项目名和服务选项执行 `baize new`，将生成的目录与现网配置对照后合并。不要直接加载 Baize 源码中的 `.tmpl` 文件。
+宿主存在 `deploy/openresty/` 时，`make package` 和 `make package-test` 将整个目录原样复制到各自输出目录，默认分别为 `output/deploy/openresty/` 和 `output-test/deploy/openresty/`。目录不存在时跳过，复用输出目录时不会清除旧文件。打包保留宿主修改，网关仍需单独部署。
+
+升级 Baize 依赖不会刷新宿主副本。存量项目可在临时父目录用相同项目名和服务选项执行 `baize new`，将生成的目录与现网配置对照后合并。不要直接加载 Baize 源码中的 `.tmpl` 文件。
 
 ### 核对应用和探测清单
 
