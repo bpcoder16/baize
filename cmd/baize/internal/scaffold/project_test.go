@@ -679,18 +679,23 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				}
 				return
 			}
-			lua := read("deploy/openresty/healthcheck.lua")
+			for _, name := range []string{"init_worker.lua", "healthcheck.lua", "http.conf", "upstream.conf", "location.conf"} {
+				if _, err := os.Stat(filepath.Join(dir, "deploy/openresty", name)); !os.IsNotExist(err) {
+					t.Errorf("unexpected top-level gateway file %s (%v)", name, err)
+				}
+			}
+			lua := read("deploy/openresty/lua/order-service/healthcheck.lua")
 			if strings.Count(lua, "\ncheck(") != len(tc.checks) || !strings.Contains(lua, strings.Join(tc.checks, "\n")) {
 				t.Errorf("unexpected checks:\n%s", lua)
 			}
 			if !strings.Contains(lua, "PIXIU-Log-Id: gateway-probe") || !strings.Contains(read("deploy/openresty/README.md"), "init_worker_by_lua") {
 				t.Error("missing probe header or gateway setup instructions")
 			}
-			http := read("deploy/openresty/http.conf")
+			http := read("deploy/openresty/conf/baize/http.conf")
 			if strings.Contains(http, p.Name) || strings.Count(http, "init_worker_by_lua_file lua/init_worker.lua;") != 1 {
 				t.Error("http.conf must load the shared worker entry without a project name")
 			}
-			worker := read("deploy/openresty/init_worker.lua")
+			worker := read("deploy/openresty/lua/init_worker.lua")
 			if strings.Count(worker, "require ") != 1 || !strings.Contains(worker, `require "order-service.healthcheck"`) {
 				t.Errorf("unexpected worker registration:\n%s", worker)
 			}
@@ -702,8 +707,8 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 			if strings.Contains(http, "$request ") || strings.Contains(http, "$request_uri") || strings.Contains(http, "$http_referer") {
 				t.Error("access log may expose query parameters")
 			}
-			upstreams := read("deploy/openresty/upstream.conf")
-			locations := read("deploy/openresty/location.conf")
+			upstreams := read("deploy/openresty/conf/baize/order-service/upstream.conf")
+			locations := read("deploy/openresty/conf/baize/order-service/location.conf")
 			if strings.Count(upstreams, "upstream ") != len(tc.checks) || strings.Count(locations, "location ") != len(tc.checks) {
 				t.Error("each probe needs one upstream and one location")
 			}

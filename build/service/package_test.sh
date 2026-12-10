@@ -78,9 +78,13 @@ for out in release test; do
 done
 
 # 只交付宿主维护的网关目录，保留自定义文件、隐藏文件和空目录。
-mkdir -p deploy/openresty/includes/empty
-printf 'check("custom_http", "custom", "/ready", 200)\n' > deploy/openresty/healthcheck.lua
-printf 'keepalive 32;\n' > deploy/openresty/includes/custom.conf
+mkdir -p deploy/openresty/lua/order-service deploy/openresty/conf/baize/order-service/empty
+printf '# Gateway\n' > deploy/openresty/README.md
+printf 'require "order-service.healthcheck"\n' > deploy/openresty/lua/init_worker.lua
+printf 'check("custom_http", "order-service", "/ready", 200)\n' > deploy/openresty/lua/order-service/healthcheck.lua
+printf 'init_worker_by_lua_file lua/init_worker.lua;\n' > deploy/openresty/conf/baize/http.conf
+printf 'upstream custom_http { server 127.0.0.1:8888; keepalive 32; }\n' > deploy/openresty/conf/baize/order-service/upstream.conf
+printf 'location /v1/ { proxy_pass http://custom_http; }\n' > deploy/openresty/conf/baize/order-service/location.conf
 touch deploy/openresty/.example deploy/unrelated.txt
 run_make -j2 package package-test
 for out in output output-test; do

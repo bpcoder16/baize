@@ -85,8 +85,15 @@ func (p *project) render(dir, baizeDir, version string) error {
 		if err := writeFile(dir, "deploy/openresty/README.md", doc); err != nil {
 			return err
 		}
-		for _, name := range []string{"init_worker.lua", "healthcheck.lua", "http.conf", "upstream.conf", "location.conf"} {
-			if err := renderFile(source, dir, name+".tmpl", "deploy/openresty/"+name, p); err != nil {
+		// 以网关运行前缀为根保留安装路径，项目目录与 Lua require 使用相同的原名。
+		for _, dest := range []string{
+			"lua/init_worker.lua",
+			path.Join("lua", p.Name, "healthcheck.lua"),
+			"conf/baize/http.conf",
+			path.Join("conf/baize", p.Name, "upstream.conf"),
+			path.Join("conf/baize", p.Name, "location.conf"),
+		} {
+			if err := renderFile(source, dir, path.Base(dest)+".tmpl", "deploy/openresty/"+dest, p); err != nil {
 				return err
 			}
 		}

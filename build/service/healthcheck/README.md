@@ -11,21 +11,34 @@
 
 以 `baize new --service http --service realtime:app order-service` 为例。脚手架在宿主的 `deploy/openresty/` 中生成本文和下面五个文件。仅选择 HTTP 或 Realtime 时，只生成对应的后端组、路由和探测调用。纯后台项目跳过整个目录。
 
-以下假设网关运行前缀为 `/www/server/nginx`，主配置为 `/www/server/nginx/conf/nginx.conf`。从生产包的 `output/deploy/openresty/` 或测试包的 `output-test/deploy/openresty/` 取出以下文件，部署到运行 OpenResty 的机器。应用和网关分开部署时，单独更新应用节点不会改变网关配置。
+以 `deploy/openresty/` 为根，包内的 `conf/` 和 `lua/` 与网关运行前缀下的目录一一对应。项目目录保留原名中的连字符。以下示例假设网关运行前缀为 `/www/server/nginx`，主配置为 `/www/server/nginx/conf/nginx.conf`。
 
-| 包内文件 | 网关上的目标路径（以 `order-service` 为例） | 加载方式 |
+```text
+deploy/openresty/
+├── README.md
+├── conf/
+│   └── baize/
+│       ├── http.conf
+│       └── order-service/
+│           ├── upstream.conf
+│           └── location.conf
+└── lua/
+    ├── init_worker.lua
+    └── order-service/
+        └── healthcheck.lua
+```
+
+| 包内相对路径 | 网关目标路径 | 加载方式 |
 | --- | --- | --- |
-| `init_worker.lua` | `/www/server/nginx/lua/init_worker.lua` | 由 `http.conf` 加载，网关共用，已存在时只追加新项目的注册行 |
-| `healthcheck.lua` | `/www/server/nginx/lua/order-service/healthcheck.lua` | 由公共入口的 `require "order-service.healthcheck"` 加载 |
-| `http.conf` | `/www/server/nginx/conf/baize/http.conf` | 在 `http {}` 内引入一次，整台网关共用 |
-| `upstream.conf` | `/www/server/nginx/conf/baize/order-service/upstream.conf` | 在 `http {}` 内按项目引入 |
-| `location.conf` | `/www/server/nginx/conf/baize/order-service/location.conf` | 在对应业务站点的 `server {}` 内引入 |
-
-单项目和多项目都使用 `init_worker_by_lua_file lua/init_worker.lua;`。**Lua 目录取项目原名**，例如 `order-service` 保留连字符。三个 `.conf` 文件的位置可以自选，只要第 3 步的 `include` 指向实际文件即可。
+| `conf/baize/http.conf` | `/www/server/nginx/conf/baize/http.conf` | 在 `http {}` 内引入一次，整台网关共用 |
+| `lua/init_worker.lua` | `/www/server/nginx/lua/init_worker.lua` | 由 `http.conf` 的 `init_worker_by_lua_file` 加载，整台网关共用 |
+| `lua/order-service/healthcheck.lua` | `/www/server/nginx/lua/order-service/healthcheck.lua` | 由公共入口的 `require "order-service.healthcheck"` 加载 |
+| `conf/baize/order-service/upstream.conf` | `/www/server/nginx/conf/baize/order-service/upstream.conf` | 在 `http {}` 内按项目引入 |
+| `conf/baize/order-service/location.conf` | `/www/server/nginx/conf/baize/order-service/location.conf` | 在对应业务站点的 `server {}` 内引入 |
 
 宿主存在 `deploy/openresty/` 时，`make package` 和 `make package-test` 将整个目录原样复制到各自输出目录，默认分别为 `output/deploy/openresty/` 和 `output-test/deploy/openresty/`。目录不存在时跳过，复用输出目录时不会清除旧文件。打包保留宿主修改，网关仍需单独部署。
 
-升级 Baize 依赖不会刷新宿主副本。存量项目可在临时父目录用相同项目名和服务选项执行 `baize new`，将生成的目录与现网配置对照后合并。不要直接加载 Baize 源码中的 `.tmpl` 文件。
+升级 Baize 依赖不会刷新宿主副本。旧项目若将五个文件平铺在 `deploy/openresty/`，请先按上表移动文件并保留已有修改，再用空输出目录打包。存量项目可在临时父目录用相同项目名和服务选项执行 `baize new`，将生成的目录与现网配置对照后合并。不要直接加载 Baize 源码中的 `.tmpl` 文件。
 
 ### 核对应用和探测清单
 
@@ -64,24 +77,16 @@ opm get openresty/lua-resty-upstream-healthcheck
 
 ### 首次部署
 
-在网关上进入上传后的目录（`ls` 应能看到上述五个文件），按实际运行前缀和项目名调整以下变量。已有项目文件先备份并核对差异，保留现网修改。
+把生产包的 `output/deploy/openresty/` 或测试包的 `output-test/deploy/openresty/` 上传到网关的临时目录。进入包含 `README.md`、`conf/`、`lua/` 的目录后执行以下示例。请按实际安装调整 `prefix`，先检查并备份已有配置。只复制网关目录，应用包根目录下的 `conf/` 用于业务服务。
 
 ```sh
 prefix=/www/server/nginx
-project=order-service
-mkdir -p "$prefix/lua/$project" "$prefix/conf/baize/$project"
-install -m 644 healthcheck.lua "$prefix/lua/$project/healthcheck.lua"
-install -m 644 upstream.conf location.conf "$prefix/conf/baize/$project/"
-# 已有公共配置时保留原文件，按第 3 步合并 worker 入口。
-if [ ! -e "$prefix/conf/baize/http.conf" ]; then
-    install -m 644 http.conf "$prefix/conf/baize/http.conf"
-fi
-if [ ! -e "$prefix/lua/init_worker.lua" ]; then
-    install -m 644 init_worker.lua "$prefix/lua/init_worker.lua"
-fi
+mkdir -p "$prefix/conf/baize" "$prefix/lua"
+cp -R conf/baize/. "$prefix/conf/baize/"
+cp -R lua/. "$prefix/lua/"
 ```
 
-首次安装的 `init_worker.lua` 已包含当前项目的注册行。上面的命令会跳过已有的公共文件，不会自动合并项目清单。
+**以上整目录复制仅适用于首次安装且目标文件无冲突的网关。** 若网关已接入其他项目，请使用第 3 步的新增项目命令，以免覆盖公共入口。首次安装的 `lua/init_worker.lua` 已包含当前项目的注册行。
 
 `http.conf` 的 `$prefix` 和相对 Lua 文件路径使用 OpenResty 运行前缀。若使用自定义 Lua 根目录，需同时调整 `lua_package_path` 中的 `?.lua`、`?/init.lua` 两项与 `init_worker_by_lua_file` 的文件位置。保留 `;;` 以继续搜索默认路径，并确保 worker 能读取脚本。
 
@@ -109,9 +114,19 @@ http {
 
 以新增 `account-service` 为例。**保留网关现有的 `http.conf` 和 `init_worker.lua`，不要用新项目包中的文件覆盖它们。**
 
-1. 按第 2 步部署新项目的 `healthcheck.lua`、`upstream.conf` 和 `location.conf`，将 `project` 改为 `account-service`。
-2. 在已有 `http {}` 中追加 `include baize/account-service/upstream.conf;`，在新项目的业务 `server {}` 中加入 `include baize/account-service/location.conf;`。公共 `http.conf` 只引入一次。
-3. 将新项目包中 `init_worker.lua` 的一行 `require` 追加到网关的 `/www/server/nginx/lua/init_worker.lua`。每个项目只注册一次，无论它有几个监听端口。合并后的示例如下。
+进入新项目包的 `deploy/openresty/`，只复制该项目的两个子目录。确认目标项目目录尚未使用。
+
+```sh
+prefix=/www/server/nginx
+project=account-service
+mkdir -p "$prefix/conf/baize/$project" "$prefix/lua/$project"
+cp -R "conf/baize/$project/." "$prefix/conf/baize/$project/"
+cp -R "lua/$project/." "$prefix/lua/$project/"
+```
+
+在已有 `http {}` 中追加 `include baize/account-service/upstream.conf;`，在新项目的业务 `server {}` 中加入 `include baize/account-service/location.conf;`。公共 `http.conf` 只引入一次。
+
+将新项目包中 `lua/init_worker.lua` 的一行 `require` 追加到网关的 `/www/server/nginx/lua/init_worker.lua`。每个项目只注册一次，无论它有几个监听端口。合并后的示例如下。
 
 ```lua
 require "order-service.healthcheck"
@@ -122,7 +137,7 @@ require "account-service.healthcheck"
 
 ### 更新已有项目
 
-应用滚动发布时，网关配置未变就无需重新安装。若路由、节点或探测规则变化，核对并更新该项目的三个独立文件，保留公共文件和已有注册行，按第 5 步验证。新增 Realtime 实例也无需再追加 `require`。
+应用滚动发布时，网关配置未变就无需重新安装。若路由、节点或探测规则变化，核对并更新 `conf/baize/<项目名>/` 和 `lua/<项目名>/` 下的三个独立文件，保留公共文件和已有注册行，按第 5 步验证。新增 Realtime 实例也无需再追加 `require`。
 
 旧版网关若直接加载 `lua/order-service/healthcheck.lua`，先准备包含所有现有项目的公共 `lua/init_worker.lua`，再将原指令替换为 `init_worker_by_lua_file lua/init_worker.lua;`。若网关已有其他 worker 初始化任务，在原入口合并注册行并保留原有任务，确保只有一个 `init_worker_by_lua_block` 或 `init_worker_by_lua_file` 入口。
 

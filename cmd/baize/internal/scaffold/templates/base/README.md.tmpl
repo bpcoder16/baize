@@ -54,4 +54,4 @@ make package-test
 部署包目标为 Linux amd64。输出目录为 `output/` 和 `output-test/`，部署时在包内准备 `conf/`。
 [[if index .Features "sqlite"]]Makefile 默认启用 CGO。跨平台打包时，需将 `CC` 设置为面向 Linux amd64 的 C 交叉编译器。
 [[end -]]
-[[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。生产包和测试包会原样复制 `deploy/openresty/`，目录不存在时跳过。按[OpenResty 反向代理与主动健康检查](deploy/openresty/README.md)单独部署包内的网关配置。共用网关时保留公共 `http.conf` 和 `init_worker.lua`，在已有入口中追加本项目的 `require`。[[else if .ServiceCalls]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[else]]使用 `./bin/[[.Name]]` 运行一次性任务。资源初始化和准备步骤完成后进程退出。[[end]]
+[[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。生产包和测试包会原样复制 `deploy/openresty/`，目录不存在时跳过。按[OpenResty 反向代理与主动健康检查](deploy/openresty/README.md)单独部署包内的网关配置。共用网关时只复制 `conf/baize/[[.Name]]/` 和 `lua/[[.Name]]/`，保留公共 `conf/baize/http.conf` 和 `lua/init_worker.lua`，在已有入口中追加本项目的 `require`。[[else if .ServiceCalls]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[else]]使用 `./bin/[[.Name]]` 运行一次性任务。资源初始化和准备步骤完成后进程退出。[[end]]
