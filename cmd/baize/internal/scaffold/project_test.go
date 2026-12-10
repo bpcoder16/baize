@@ -699,17 +699,44 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 			if strings.Count(worker, "require ") != 1 || !strings.Contains(worker, `require "order-service.healthcheck"`) {
 				t.Errorf("unexpected worker registration:\n%s", worker)
 			}
-			for _, want := range []string{"listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()", "log_format baize_access", "$upstream_http_pixiu_log_id"} {
+			for _, want := range []string{
+				"listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()",
+				"log_format baize_access\n", "log_format baize_access_json escape=json",
+				"$request_method $uri $server_protocol", "request_id=$request_id - log_id=$upstream_http_pixiu_log_id",
+				`"uri":"$uri"`, `"host":"$host"`,
+				`"request_id":"$request_id"`, `"log_id":"$upstream_http_pixiu_log_id"`,
+				`"status":$status`, `"request_length":$request_length`, `"body_bytes_sent":$body_bytes_sent`, `"request_time":$request_time`,
+				`"upstream":"$proxy_host"`, `"upstream_addr":"$upstream_addr"`, `"upstream_status":"$upstream_status"`,
+				`"upstream_connect_time":"$upstream_connect_time"`, `"upstream_header_time":"$upstream_header_time"`,
+				`"upstream_response_time":"$upstream_response_time"`,
+			} {
 				if !strings.Contains(http, want) {
 					t.Errorf("http.conf missing %q", want)
 				}
 			}
-			if strings.Contains(http, "$request ") || strings.Contains(http, "$request_uri") || strings.Contains(http, "$http_referer") {
-				t.Error("access log may expose query parameters")
+			for _, field := range []string{"$request ", `$request"`, "$request_uri", "$args", "$http_referer", "$http_authorization", "$http_cookie"} {
+				if strings.Contains(http, field) {
+					t.Errorf("access log may expose sensitive data through %s", field)
+				}
 			}
 			upstreams := read("deploy/openresty/conf/baize/order-service/upstream.conf")
 			locations := read("deploy/openresty/conf/baize/order-service/location.conf")
-			if strings.Count(upstreams, "upstream ") != len(tc.checks) || strings.Count(locations, "location ") != len(tc.checks) {
+			var active, optional int
+			for _, line := range strings.Split(locations, "\n") {
+				line = strings.TrimSpace(line)
+				switch {
+				case line == "access_log logs/order-service/access.log baize_access_json;":
+					active++
+				case line == "# access_log logs/order-service/access.log baize_access;":
+					optional++
+				case strings.HasPrefix(line, "access_log "):
+					t.Errorf("unexpected active access log: %s", line)
+				}
+			}
+			if active != len(tc.checks) || optional != len(tc.checks) {
+				t.Error("each proxy location must enable JSON and offer text as a commented alternative")
+			}
+			if strings.Count(upstreams, "\nupstream ") != len(tc.checks) || strings.Count(locations, "\nlocation ") != len(tc.checks) {
 				t.Error("each probe needs one upstream and one location")
 			}
 			port := 8889

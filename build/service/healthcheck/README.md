@@ -81,7 +81,8 @@ opm get openresty/lua-resty-upstream-healthcheck
 
 ```sh
 prefix=/www/server/nginx
-mkdir -p "$prefix/conf/baize" "$prefix/lua"
+project=order-service
+mkdir -p "$prefix/conf/baize" "$prefix/lua" "$prefix/logs/$project"
 cp -R conf/baize/. "$prefix/conf/baize/"
 cp -R lua/. "$prefix/lua/"
 ```
@@ -108,7 +109,7 @@ http {
 }
 ```
 
-若网关已有 Lua 搜索路径、名为 `healthcheck` 的共享字典、`baize_access` 日志格式、`$baize_connection_upgrade` 映射或本机 18080 监听，请合并或调整冲突项。共享字典名须与 Lua 的 `shm` 一致。`lua_socket_log_errors off` 在整个 http 范围生效，已有其他 Lua 服务时按网关的错误日志策略决定是否保留。
+若网关已有 Lua 搜索路径、名为 `healthcheck` 的共享字典、`baize_access` 或 `baize_access_json` 日志格式、`$baize_connection_upgrade` 映射或本机 18080 监听，请合并或调整冲突项。共享字典名须与 Lua 的 `shm` 一致。`lua_socket_log_errors off` 在整个 http 范围生效，已有其他 Lua 服务时按网关的错误日志策略决定是否保留。
 
 ### 在同一网关新增项目
 
@@ -119,7 +120,7 @@ http {
 ```sh
 prefix=/www/server/nginx
 project=account-service
-mkdir -p "$prefix/conf/baize/$project" "$prefix/lua/$project"
+mkdir -p "$prefix/conf/baize/$project" "$prefix/lua/$project" "$prefix/logs/$project"
 cp -R "conf/baize/$project/." "$prefix/conf/baize/$project/"
 cp -R "lua/$project/." "$prefix/lua/$project/"
 ```
@@ -145,10 +146,53 @@ require "account-service.healthcheck"
 
 - **HTTP 路由**由脚手架的 `/v1` 路由组决定。默认代理 `/v1/` 下的请求，`proxy_pass` 不附加 URI，原始业务前缀会传给 Gin。业务改用其他前缀时同步修改 location。若还需处理恰好为 `/v1` 的请求，单独配置精确匹配。避免向公网开放后端探针。
 - **转发地址**使用 `X-Real-IP`、`X-Forwarded-For` 和 `X-Forwarded-Proto`。在 `conf/gin.yaml` 的 `trustedProxies` 中只填写实际可信的代理 IP 或 CIDR。前置 CDN 或负载均衡时，先在网关按可信来源配置真实 IP 和协议。日志中的 `$remote_addr` 默认是直接对端，Realtime 的 `Session.RemoteAddr()` 也不会自动解析转发头。
-- **请求关联**默认在入口用 `$request_id` 覆盖客户端传入的 `PIXIU-Log-Id`，兼容 Gin 的 `requireLogID`。若需要沿用可信上游的日志 ID，应先限定可信来源，再调整对应路由的请求头策略。访问日志的 `request_id` 来自网关，`log_id` 来自上游返回的 `PIXIU-Log-Id`，上游未回写时可能显示 `-`。
-- **访问日志**默认写入运行前缀下的 `logs/access.log`。确认目录存在，按现网日志轮转策略调整。格式记录路径、状态、上游地址和耗时，省略查询串与 Referer。异常连接的 OpenResty 错误日志仍可能包含带票据的完整 URL。限制日志读取权限和保留时间，采集时脱敏，并核对其他访问日志和应用日志。
 - **失败切换**使用主动检查，示例 `max_fails=0` 关闭被动失败计数。HTTP 最多尝试两次，写请求不要开启 `non_idempotent` 重试。WebSocket 握手可能消耗一次性票据，已禁用代理重试。
 - **WebSocket 握手**按实例精确匹配路径，保留 Upgrade 和 Origin。网关终止 TLS 或外部端口与后端不同时，在宿主 `internal/realtime/server.go` 的 `Transport.AllowedOrigins` 中显式列出允许的网页来源，例如 `https://app.example.invalid`。默认同源校验依据后端 TLS 状态和 Host，仅设置转发协议头不足以通过校验。读写超时示例为 120 秒，按实际心跳调整。详见 [WebSocket 代理说明](https://nginx.org/en/docs/http/websocket.html)。
+
+### 每个项目一份访问日志
+
+公共 `conf/baize/http.conf` 定义两种格式。默认使用 `baize_access_json`，每行一个 JSON 对象，便于日志平台采集。普通文本格式 `baize_access` 适合直接查看。两种格式记录相同的 18 个字段，均省略查询串、Referer、Cookie 和认证头。
+
+每个项目在 `conf/baize/<项目名>/location.conf` 中独立选择格式。HTTP 和全部 Realtime 实例共用该项目的 `logs/<项目名>/access.log`，目录名保留连字符。例如 `order-service` 的默认配置如下。
+
+```nginx
+access_log logs/order-service/access.log baize_access_json;
+# access_log logs/order-service/access.log baize_access;
+```
+
+**切换为普通文本**时，在该项目的每个 HTTP 和 WebSocket location 中注释第一行，取消第二行的注释。每个 location 只启用一行，避免同一请求重复写入。其他项目可继续使用 JSON。按第 5 步检查配置并重载。
+
+**升级已有网关**时，先确认 `/www/server/nginx/logs/<项目名>/` 已创建且 Nginx 能打开日志文件。将公共配置中的旧日志定义替换为模板中的两条 `log_format`，保留其他自定义配置。若旧配置用 `baize_access escape=json` 定义 JSON，务必在同一次重载前将所有需要保留 JSON 的站点切换到 `baize_access_json`。新配置中的 `baize_access` 表示普通文本。
+
+切换格式不会转换已有记录。按需轮转旧文件，并同步调整采集规则。重载前已建立的 WebSocket 可能在断开时仍按旧格式写入，切换期间应兼容两种格式。
+
+#### 同一请求的两种日志示例
+
+默认 JSON 格式如下，实际写入时每条记录占一行。
+
+```json
+{"time":"2026-12-10T11:30:00+08:00","request_id":"a8f37d21","log_id":"a8f37d21","remote_addr":"192.0.2.10","host":"order.example.invalid","method":"GET","uri":"/v1/orders","protocol":"HTTP/1.1","status":200,"request_length":180,"body_bytes_sent":512,"request_time":0.035,"upstream":"order_service_http","upstream_addr":"10.0.0.11:8888","upstream_status":"200","upstream_connect_time":"0.001","upstream_header_time":"0.032","upstream_response_time":"0.033"}
+```
+
+普通文本中的方括号依次表示请求总字节数和响应正文字节数。
+
+```text
+2026-12-10T11:30:00+08:00 - 0.035 - 200 - order.example.invalid - GET /v1/orders HTTP/1.1 - [180/512] - order_service_http - 10.0.0.11:8888 - 200 - 0.001 - 0.032 - 0.033 - 192.0.2.10 - request_id=a8f37d21 - log_id=a8f37d21
+```
+
+#### JSON 字段说明
+
+| 字段 | 类型与排障用途 |
+| --- | --- |
+| `time`、`remote_addr`、`host`、`method`、`uri`、`protocol` | 字符串。按时间、来源、域名和请求路径定位请求，`uri` 不含查询参数。 |
+| `request_id`、`log_id` | 字符串。网关用 `$request_id` 覆盖客户端传入的 `PIXIU-Log-Id`，兼容 Gin 的 `requireLogID`。`log_id` 取最后一个上游响应的同名头，未回写时可为空。 |
+| `status`、`request_length`、`body_bytes_sent`、`request_time` | 数值。依次为最终状态码、请求总字节数、发送给客户端的响应正文字节数、请求总耗时（秒）。 |
+| `upstream`、`upstream_addr`、`upstream_status` | 字符串。分别记录代理目标组、实际节点地址和上游状态码。重试时可能出现 `"502, 200"`，即使最终 `status` 为 200。 |
+| `upstream_connect_time`、`upstream_header_time`、`upstream_response_time` | 字符串。分别记录连接、收到响应头和接收完整响应的耗时（秒），可能有多个值或缺失，不能直接相加。 |
+
+WebSocket 连接结束后才写入访问记录。`status` 为 101 时，`request_time` 包含连接存续时间，分析握手延迟可查看 `upstream_header_time`。统计 HTTP 慢请求时请单独处理升级连接。
+
+异常连接的错误日志仍可能包含带票据的完整 URL。限制日志读取权限和保留时间，采集时脱敏。
 
 ## 5. 加载并验证摘流
 
@@ -163,6 +207,12 @@ curl -fsS http://127.0.0.1:18080/__upstream_health
 ```
 
 状态页只允许网关本机访问，首行显示处理请求的 worker PID，随后列出各组节点。不要将该端口转发到公网。用已注册的 HTTP 接口核对路径和日志 ID。Realtime 还需在宿主实现握手认证，客户端携带有效凭证并协商 `baize.realtime.v1.json` 或 `baize.realtime.v1.protobuf`，确认返回 101。默认脚手架拒绝业务握手，`/ready` 的 204 只表明监听端口已就绪。
+
+请求业务接口后，普通文本可直接用 `tail` 查看。默认 JSON 格式可配合 `jq` 核对请求 ID、目标组和重试情况。
+
+```sh
+tail -n 20 /www/server/nginx/logs/order-service/access.log | jq -c '{request_id, log_id, uri, status, upstream, upstream_status, request_time}'
+```
 
 先在测试环境演练。确认每组至少有另一台健康节点可接流，逐步执行下表操作，每一步都在网关核对所有相关组中目标节点的 IP 和端口。多台网关需逐台确认。
 

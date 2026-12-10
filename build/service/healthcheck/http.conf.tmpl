@@ -9,13 +9,38 @@ map $http_upgrade $baize_connection_upgrade {
     ''      close;
 }
 
-# 路径不含查询参数，避免将握手票据写入访问日志。
+# 两种格式都只记录路径，避免泄露查询参数。
 log_format baize_access
     '$time_iso8601 - $request_time - $status - '
-    '$request_method $uri $server_protocol - '
-    '[$body_bytes_sent] - $upstream_addr - $upstream_status - '
-    '$upstream_connect_time - $upstream_response_time - $remote_addr - '
+    '$host - $request_method $uri $server_protocol - '
+    '[$request_length/$body_bytes_sent] - '
+    '$proxy_host - $upstream_addr - $upstream_status - '
+    '$upstream_connect_time - $upstream_header_time - '
+    '$upstream_response_time - $remote_addr - '
     'request_id=$request_id - log_id=$upstream_http_pixiu_log_id';
+
+# 重试时上游状态和耗时可能包含多个值，JSON 中保留为字符串。
+log_format baize_access_json escape=json
+    '{'
+        '"time":"$time_iso8601",'
+        '"request_id":"$request_id",'
+        '"log_id":"$upstream_http_pixiu_log_id",'
+        '"remote_addr":"$remote_addr",'
+        '"host":"$host",'
+        '"method":"$request_method",'
+        '"uri":"$uri",'
+        '"protocol":"$server_protocol",'
+        '"status":$status,'
+        '"request_length":$request_length,'
+        '"body_bytes_sent":$body_bytes_sent,'
+        '"request_time":$request_time,'
+        '"upstream":"$proxy_host",'
+        '"upstream_addr":"$upstream_addr",'
+        '"upstream_status":"$upstream_status",'
+        '"upstream_connect_time":"$upstream_connect_time",'
+        '"upstream_header_time":"$upstream_header_time",'
+        '"upstream_response_time":"$upstream_response_time"'
+    '}';
 
 server {
     listen 127.0.0.1:18080;
