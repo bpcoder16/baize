@@ -1,5 +1,6 @@
 # 在业务 server 块内引入。proxy_pass 不带 URI，保留应用的路由前缀。
 # 每个 location 只启用一种访问日志。切换到普通文本时，同步切换本项目的所有路由。
+# 项目内各路由共用 error.log，记录 warn 及以上级别的代理错误。
 [[if index .Features "http"]]location /v1/ {
     proxy_pass http://[[.UpstreamPrefix]]_http;
     proxy_http_version 1.1;
@@ -17,6 +18,7 @@
     proxy_next_upstream_tries 2;
     access_log logs/[[.Name]]/access.log baize_access_json;
     # access_log logs/[[.Name]]/access.log baize_access;
+    error_log logs/[[.Name]]/error.log warn;
 }
 [[end]][[range .RealtimeInstances]]location = /ws/[[.Name]] {
     proxy_pass http://[[$.UpstreamPrefix]]_ws_[[.Name]];
@@ -36,5 +38,6 @@
     proxy_next_upstream off;
     access_log logs/[[$.Name]]/access.log baize_access_json;
     # access_log logs/[[$.Name]]/access.log baize_access;
+    error_log logs/[[$.Name]]/error.log warn;
 }
 [[end -]]

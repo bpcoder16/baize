@@ -52,7 +52,31 @@ check("order_service_ws_app", "order-service", "/ready", 204)
 - 以各环境的 `conf/app.yaml` 中的 `disabledServices`、`conf/http.yaml` 和 `conf/realtime.<实例名>.yaml` 为准。增删、禁用服务或调整端口、路径后，同步更新探测清单和代理配置。
 - 默认监听回环地址。跨机器部署时，将应用的 `addr` 改为网关可达的内网监听地址，用防火墙限制来源。示例使用两台节点，HTTP 端口为 8888，Realtime 端口为 8889，升级路径为 `/ws/app`。多个 Realtime 实例按声明顺序从 8889 递增，每个实例占用独立的端口和 `/ws/<实例名>` 路径。
 
-先让所有节点运行支持探针的版本。从网关逐台直连，检查以下命令分别输出 200 和 204，再启用主动检查。
+### 选择主节点和备用节点
+
+在 `conf/baize/<项目名>/upstream.conf` 中按组配置节点。默认启用两台等权主节点，第三台的 `backup` 行已注释。将示例 IP 和端口替换为实际值，按需选择以下部署方式。
+
+| 部署方式 | 如何修改每个 upstream 组 | 新流量如何分配 |
+| --- | --- | --- |
+| 双主 | 保留两个 `weight=1`，保持备用行注释 | 两台健康时等权分流，一台摘流后由另一台承接 |
+| 双主单备 | 取消 `10.0.0.13` 所在的 `backup` 行注释 | 两台主节点均不可用后，由健康的备用节点接管 |
+| 单主单备 | 仅保留一台主节点，启用备用行 | 主节点摘流时由备用节点接管，主节点恢复后新流量回到主节点 |
+| 主节点容量不同 | 例如将两台主节点的权重设为 `weight=2` 和 `weight=1` | 两台健康时按约 2∶1 分配新请求或握手，已有连接不迁移 |
+
+例如，HTTP 双主单备启用后的配置如下。
+
+```nginx
+upstream order_service_http {
+    server 10.0.0.11:8888 weight=1 max_fails=0;
+    server 10.0.0.12:8888 weight=1 max_fails=0;
+    server 10.0.0.13:8888 backup max_fails=0;
+    keepalive 64;
+}
+```
+
+Realtime 各组独立切换，使用各实例的监听端口。Lua 会主动探测同组的主备节点，无需为备用节点新增 `check()`。即使备用节点显示 UP，只要还有可用主节点，它通常也不会收到业务流量。`backup` 只影响网关选路，备用进程中的 Cron、NATS 消费者仍可运行。按业务需要在该节点的 `conf/app.yaml` 中通过 `disabledServices` 禁用相应服务。
+
+先让所有节点运行支持探针的版本。从网关逐台直连，检查以下命令分别输出 200 和 204，再启用主动检查。启用备用节点时，把它的实际地址也加入检查列表。只检查各节点已启用的端口。
 
 ```sh
 for ip in 10.0.0.11 10.0.0.12; do
@@ -146,12 +170,12 @@ require "account-service.healthcheck"
 
 - **HTTP 路由**由脚手架的 `/v1` 路由组决定。默认代理 `/v1/` 下的请求，`proxy_pass` 不附加 URI，原始业务前缀会传给 Gin。业务改用其他前缀时同步修改 location。若还需处理恰好为 `/v1` 的请求，单独配置精确匹配。避免向公网开放后端探针。
 - **转发地址**使用 `X-Real-IP`、`X-Forwarded-For` 和 `X-Forwarded-Proto`。在 `conf/gin.yaml` 的 `trustedProxies` 中只填写实际可信的代理 IP 或 CIDR。前置 CDN 或负载均衡时，先在网关按可信来源配置真实 IP 和协议。日志中的 `$remote_addr` 默认是直接对端，Realtime 的 `Session.RemoteAddr()` 也不会自动解析转发头。
-- **失败切换**使用主动检查，示例 `max_fails=0` 关闭被动失败计数。HTTP 最多尝试两次，写请求不要开启 `non_idempotent` 重试。WebSocket 握手可能消耗一次性票据，已禁用代理重试。
+- **失败切换**使用主动检查，示例 `max_fails=0` 关闭被动失败计数。HTTP 的 `proxy_next_upstream_tries 2` 包含首次尝试。若两台故障主节点尚未被标记为 DOWN，同一请求可能用完两次机会，未能尝试备用节点。双主单备可在评估延迟预算后改为 3，仅对符合重试条件的请求生效。写请求不要开启 `non_idempotent` 重试。WebSocket 握手可能消耗一次性票据，已禁用代理重试。
 - **WebSocket 握手**按实例精确匹配路径，保留 Upgrade 和 Origin。网关终止 TLS 或外部端口与后端不同时，在宿主 `internal/realtime/server.go` 的 `Transport.AllowedOrigins` 中显式列出允许的网页来源，例如 `https://app.example.invalid`。默认同源校验依据后端 TLS 状态和 Host，仅设置转发协议头不足以通过校验。读写超时示例为 120 秒，按实际心跳调整。详见 [WebSocket 代理说明](https://nginx.org/en/docs/http/websocket.html)。
 
 ### 每个项目一份访问日志
 
-公共 `conf/baize/http.conf` 定义两种格式。默认使用 `baize_access_json`，每行一个 JSON 对象，便于日志平台采集。普通文本格式 `baize_access` 适合直接查看。两种格式记录相同的 18 个字段，均省略查询串、Referer、Cookie 和认证头。
+公共 `conf/baize/http.conf` 定义两种格式。默认使用 `baize_access_json`，每行一个 JSON 对象，便于日志平台采集。普通文本格式 `baize_access` 适合直接查看。两种格式记录相同的 22 个字段，均省略查询串、Referer、Cookie 和认证头。
 
 每个项目在 `conf/baize/<项目名>/location.conf` 中独立选择格式。HTTP 和全部 Realtime 实例共用该项目的 `logs/<项目名>/access.log`，目录名保留连字符。例如 `order-service` 的默认配置如下。
 
@@ -164,20 +188,20 @@ access_log logs/order-service/access.log baize_access_json;
 
 **升级已有网关**时，先确认 `/www/server/nginx/logs/<项目名>/` 已创建且 Nginx 能打开日志文件。将公共配置中的旧日志定义替换为模板中的两条 `log_format`，保留其他自定义配置。若旧配置用 `baize_access escape=json` 定义 JSON，务必在同一次重载前将所有需要保留 JSON 的站点切换到 `baize_access_json`。新配置中的 `baize_access` 表示普通文本。
 
-切换格式不会转换已有记录。按需轮转旧文件，并同步调整采集规则。重载前已建立的 WebSocket 可能在断开时仍按旧格式写入，切换期间应兼容两种格式。
+从 18 个字段升级时，普通文本在原有字段末尾追加四个具名字段。按固定列数解析文本或严格校验 JSON 字段的采集器需要同步更新。切换格式不会转换已有记录。按需轮转旧文件，并同步调整采集规则。重载前已建立的 WebSocket 可能在断开时仍按旧格式写入，切换期间应兼容两种格式。
 
 #### 同一请求的两种日志示例
 
 默认 JSON 格式如下，实际写入时每条记录占一行。
 
 ```json
-{"time":"2026-12-10T11:30:00+08:00","request_id":"a8f37d21","log_id":"a8f37d21","remote_addr":"192.0.2.10","host":"order.example.invalid","method":"GET","uri":"/v1/orders","protocol":"HTTP/1.1","status":200,"request_length":180,"body_bytes_sent":512,"request_time":0.035,"upstream":"order_service_http","upstream_addr":"10.0.0.11:8888","upstream_status":"200","upstream_connect_time":"0.001","upstream_header_time":"0.032","upstream_response_time":"0.033"}
+{"time":"2026-12-10T11:30:00+08:00","msec":1796873400.123,"hostname":"gateway-01","request_id":"a8f37d21","log_id":"a8f37d21","remote_addr":"192.0.2.10","host":"order.example.invalid","scheme":"https","method":"GET","uri":"/v1/orders","protocol":"HTTP/1.1","status":200,"request_completion":"OK","request_length":180,"body_bytes_sent":512,"request_time":0.035,"upstream":"order_service_http","upstream_addr":"10.0.0.11:8888","upstream_status":"200","upstream_connect_time":"0.001","upstream_header_time":"0.032","upstream_response_time":"0.033"}
 ```
 
 普通文本中的方括号依次表示请求总字节数和响应正文字节数。
 
 ```text
-2026-12-10T11:30:00+08:00 - 0.035 - 200 - order.example.invalid - GET /v1/orders HTTP/1.1 - [180/512] - order_service_http - 10.0.0.11:8888 - 200 - 0.001 - 0.032 - 0.033 - 192.0.2.10 - request_id=a8f37d21 - log_id=a8f37d21
+2026-12-10T11:30:00+08:00 - 0.035 - 200 - order.example.invalid - GET /v1/orders HTTP/1.1 - [180/512] - order_service_http - 10.0.0.11:8888 - 200 - 0.001 - 0.032 - 0.033 - 192.0.2.10 - request_id=a8f37d21 - log_id=a8f37d21 - msec=1796873400.123 - hostname=gateway-01 - scheme=https - request_completion=OK
 ```
 
 #### JSON 字段说明
@@ -185,6 +209,10 @@ access_log logs/order-service/access.log baize_access_json;
 | 字段 | 类型与排障用途 |
 | --- | --- |
 | `time`、`remote_addr`、`host`、`method`、`uri`、`protocol` | 字符串。按时间、来源、域名和请求路径定位请求，`uri` 不含查询参数。 |
+| `msec` | 数值。写入访问日志时的 Unix 时间戳，单位为秒，精度为毫秒。 |
+| `hostname` | 字符串。处理请求的网关主机名，可与请求域名 `host` 区分。 |
+| `scheme` | 字符串。当前网关收到请求时使用的 `http` 或 `https`。若前置代理终止 TLS，该值可能与客户端使用的协议不同。 |
+| `request_completion` | 字符串。请求完成时为 `OK`，否则为空。结合状态码和错误日志排查中断原因，完成标记本身不代表业务成功。 |
 | `request_id`、`log_id` | 字符串。网关用 `$request_id` 覆盖客户端传入的 `PIXIU-Log-Id`，兼容 Gin 的 `requireLogID`。`log_id` 取最后一个上游响应的同名头，未回写时可为空。 |
 | `status`、`request_length`、`body_bytes_sent`、`request_time` | 数值。依次为最终状态码、请求总字节数、发送给客户端的响应正文字节数、请求总耗时（秒）。 |
 | `upstream`、`upstream_addr`、`upstream_status` | 字符串。分别记录代理目标组、实际节点地址和上游状态码。重试时可能出现 `"502, 200"`，即使最终 `status` 为 200。 |
@@ -192,7 +220,18 @@ access_log logs/order-service/access.log baize_access_json;
 
 WebSocket 连接结束后才写入访问记录。`status` 为 101 时，`request_time` 包含连接存续时间，分析握手延迟可查看 `upstream_header_time`。统计 HTTP 慢请求时请单独处理升级连接。
 
-异常连接的错误日志仍可能包含带票据的完整 URL。限制日志读取权限和保留时间，采集时脱敏。
+### 每个项目一份代理错误日志
+
+每个 HTTP 和 WebSocket 代理 location 都包含下面的指令。同一项目的所有实例共用 `logs/<项目名>/error.log`，目录与访问日志相同。切换访问日志格式时保留此行。
+
+```nginx
+error_log logs/order-service/error.log warn;
+```
+
+- **记录范围**为 `warn` 及以上级别，包括代理连接被拒绝、上游超时和无可用节点等。一次请求尝试多个节点时可能记录多条错误，后端正常返回的 HTTP 500 也可能没有对应错误记录。统计请求错误率时应使用 `access.log` 的 `status`，排查重试时再看 `upstream_status`。
+- **日志继承**按错误发生时的配置层级判断。代理 location 显式设置 `error_log` 后，不再继承上层错误日志，相关错误通常不会同时写入站点或网关公共日志。网关启动、worker 初始化、Lua 主动探测等问题仍需查看网关公共错误日志或启动输出。
+- **升级和采集**时，在已有项目的每个代理 location 中补上该指令，替换项目名。重载前确认项目日志目录存在且 Nginx 能打开文件，将 `logs/<项目名>/error.log` 纳入采集、告警和轮转，保留公共日志采集。
+- **敏感信息**需要单独处理。错误日志使用 Nginx 原生格式，不受访问日志的 `log_format` 控制，可能包含带票据的完整 URL。限制读取权限和保留时间，采集时对查询参数脱敏。
 
 ## 5. 加载并验证摘流
 
@@ -203,6 +242,7 @@ prefix=/www/server/nginx
 "$prefix/sbin/nginx" -p "$prefix/" -c conf/nginx.conf -t &&
     "$prefix/sbin/nginx" -p "$prefix/" -c conf/nginx.conf -s reload
 tail -n 50 "$prefix/logs/error.log"
+tail -n 50 "$prefix/logs/order-service/error.log"
 curl -fsS http://127.0.0.1:18080/__upstream_health
 ```
 
@@ -211,10 +251,12 @@ curl -fsS http://127.0.0.1:18080/__upstream_health
 请求业务接口后，普通文本可直接用 `tail` 查看。默认 JSON 格式可配合 `jq` 核对请求 ID、目标组和重试情况。
 
 ```sh
-tail -n 20 /www/server/nginx/logs/order-service/access.log | jq -c '{request_id, log_id, uri, status, upstream, upstream_status, request_time}'
+tail -n 20 /www/server/nginx/logs/order-service/access.log | jq -c '{msec, hostname, scheme, request_id, log_id, uri, status, request_completion, upstream, upstream_status, request_time}'
 ```
 
-先在测试环境演练。确认每组至少有另一台健康节点可接流，逐步执行下表操作，每一步都在网关核对所有相关组中目标节点的 IP 和端口。多台网关需逐台确认。
+**主备切换演练**仅在隔离测试环境进行。先确认状态页的 `Primary Peers` 和 `Backup Peers` 均为 UP。逐台摘除主节点并等待状态更新，每一步都发起新请求或新握手。最后一台主节点 DOWN 后，核对访问日志的 `upstream_addr` 是否指向备用节点。恢复一台主节点并等到 UP，确认新流量回到该主节点，再恢复其余节点。核对 WebSocket 日志前先关闭测试连接。
+
+**日常滚动发布**时，确认每组至少有另一台健康节点可接流，逐步执行下表操作，每一步都在网关核对所有相关组中目标节点的 IP 和端口。多台网关需逐台确认。双主单备应逐台发布主节点，每台恢复 UP 后再操作下一台，最后在主节点健康时发布备用节点。
 
 | 在目标节点部署根目录执行 | 直连目标端口 | 网关应观察到 |
 | --- | --- | --- |
@@ -223,6 +265,6 @@ tail -n 20 /www/server/nginx/logs/order-service/access.log | jq -c '{request_id,
 | 确认摘流并等待在途请求收尾后执行 `./bin/control restart` | 启动成功后 `/health` 为 200，`/ready` 仍为 503 | 目标节点保持 DOWN |
 | `./bin/control undrain` | `/ready` 恢复各自成功码 | 目标节点恢复 UP，再发布下一台 |
 
-脚本每 1000 毫秒探测一次，超时 800 毫秒，连续失败或成功两次后切换状态，并发数为 10。若状态不变，先看错误日志中是否有模块加载或 `failed to spawn` 错误，再按第 1 步核对网络、Host、请求头、状态码及组名。异常时暂停后续节点发布。
+脚本每 1000 毫秒探测一次，超时 800 毫秒，连续失败或成功两次后切换状态，并发数为 10。若状态不变，先看网关公共错误日志中是否有模块加载或 `failed to spawn` 错误，再按第 1 步核对网络、Host、请求头、状态码及组名。异常时暂停后续节点发布。
 
 正式逐台发布可直接运行 `./bin/deploy_local_node.sh`。它摘流后等待 30 秒，重启并通过本机健康检查后恢复接流，再等待 10 秒。脚本不查询网关状态，重启失败会保留摘流标记。已有 WebSocket 连接可能在重启时断开，客户端需支持重连和恢复订阅。

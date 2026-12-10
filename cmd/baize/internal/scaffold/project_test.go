@@ -59,7 +59,8 @@ func services() []baize.Service {
 		),
 	}
 }`,
-				"openapi/v1.go":                    "@title shop",
+				"openapi/v1.go": "@title shop",
+				"deploy/openresty/conf/baize/shop/location.conf": "error_log logs/shop/error.log warn;",
 				"Makefile":                         "OPENAPI_MODULES ?= v1",
 				"conf.example/gin.yaml":            "",
 				"conf.example/http.yaml":           "",
@@ -703,6 +704,8 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				"listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()",
 				"log_format baize_access\n", "log_format baize_access_json escape=json",
 				"$request_method $uri $server_protocol", "request_id=$request_id - log_id=$upstream_http_pixiu_log_id",
+				"msec=$msec", "hostname=$hostname", "scheme=$scheme", "request_completion=$request_completion",
+				`"msec":$msec`, `"hostname":"$hostname"`, `"scheme":"$scheme"`, `"request_completion":"$request_completion"`,
 				`"uri":"$uri"`, `"host":"$host"`,
 				`"request_id":"$request_id"`, `"log_id":"$upstream_http_pixiu_log_id"`,
 				`"status":$status`, `"request_length":$request_length`, `"body_bytes_sent":$body_bytes_sent`, `"request_time":$request_time`,
@@ -721,6 +724,15 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 			}
 			upstreams := read("deploy/openresty/conf/baize/order-service/upstream.conf")
 			locations := read("deploy/openresty/conf/baize/order-service/location.conf")
+			if strings.Contains(http, "error_log ") {
+				t.Error("shared configuration must preserve the gateway error log")
+			}
+			for _, location := range strings.Split(locations, "\nlocation ")[1:] {
+				if strings.Count(location, "error_log ") != 1 || !strings.Contains(location, "\n    error_log logs/order-service/error.log warn;") {
+					route, _, _ := strings.Cut(location, " {")
+					t.Errorf("expected one project error log in location %s", route)
+				}
+			}
 			var active, optional int
 			for _, line := range strings.Split(locations, "\n") {
 				line = strings.TrimSpace(line)
@@ -751,9 +763,22 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				} else if service != "http" {
 					continue
 				}
-				if !strings.Contains(upstreams, fmt.Sprintf("upstream %s {\n    server 10.0.0.11:%d ", group, listen)) ||
-					!strings.Contains(locations, "location "+route+" {\n    proxy_pass http://"+group+";") {
+				_, rest, found := strings.Cut(upstreams, "upstream "+group+" {")
+				block, _, closed := strings.Cut(rest, "}")
+				if !found || !closed || !strings.Contains(locations, "location "+route+" {\n    proxy_pass http://"+group+";") {
 					t.Errorf("incorrect proxy mapping for %s", service)
+				}
+				for _, ip := range []string{"10.0.0.11", "10.0.0.12"} {
+					if !strings.Contains(block, fmt.Sprintf("server %s:%d weight=1 max_fails=0;", ip, listen)) {
+						t.Errorf("%s missing primary %s:%d", group, ip, listen)
+					}
+				}
+				backup := fmt.Sprintf("# server 10.0.0.13:%d backup max_fails=0;", listen)
+				if !strings.Contains(block, backup) || strings.Count(block, "\n    server ") != 2 {
+					t.Errorf("%s must have two active primaries and a commented backup", group)
+				}
+				if strings.Contains(block, "keepalive 64;") != (service == "http") {
+					t.Errorf("unexpected keepalive configuration for %s", group)
 				}
 			}
 			if strings.Count(locations, "proxy_next_upstream off;") != port-8889 ||

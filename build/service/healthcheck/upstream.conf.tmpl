@@ -1,11 +1,27 @@
 # 在 http 块内引入。上线前将示例地址替换为网关可达的实际节点地址。
-[[if index .Features "http"]]upstream [[.UpstreamPrefix]]_http {
-    server 10.0.0.11:8888 max_fails=0;
-    server 10.0.0.12:8888 max_fails=0;
+# weight 指定主节点的相对权重，默认等权。max_fails=0 关闭被动失败计数，由 Lua 主动探测。
+# backup 仅在该组所有主节点都不可用时接收新流量。启用前先确认备用节点的 /ready 正常。
+[[if index .Features "http"]]
+# HTTP Gin
+upstream [[.UpstreamPrefix]]_http {
+    # 主节点
+    server 10.0.0.11:8888 weight=1 max_fails=0;
+    server 10.0.0.12:8888 weight=1 max_fails=0;
+
+    # 备用节点，按需取消注释
+    # server 10.0.0.13:8888 backup max_fails=0;
+
+    # 每个 worker 最多缓存 64 个空闲上游连接。
     keepalive 64;
 }
-[[end]][[range .RealtimeInstances]]upstream [[$.UpstreamPrefix]]_ws_[[.Name]] {
-    server 10.0.0.11:[[.Port]] max_fails=0;
-    server 10.0.0.12:[[.Port]] max_fails=0;
+[[end]][[range .RealtimeInstances]]
+# WebSocket 实例 [[.Name]]
+upstream [[$.UpstreamPrefix]]_ws_[[.Name]] {
+    # 主节点
+    server 10.0.0.11:[[.Port]] weight=1 max_fails=0;
+    server 10.0.0.12:[[.Port]] weight=1 max_fails=0;
+
+    # 备用节点，按需取消注释
+    # server 10.0.0.13:[[.Port]] backup max_fails=0;
 }
 [[end -]]
