@@ -76,7 +76,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 		return renderErr
 	}
 	if p.Features["http"] || p.Features["realtime"] {
-		// 网关资产与示例配置取自同一版本，独立于应用部署包。
+		// 网关文件与示例配置取自同一版本，随应用打包、单独部署。
 		source := os.DirFS(filepath.Join(baizeDir, "build/service/healthcheck"))
 		doc, err := fs.ReadFile(source, "README.md")
 		if err != nil {
@@ -85,7 +85,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 		if err := writeFile(dir, "deploy/openresty/README.md", doc); err != nil {
 			return err
 		}
-		for _, name := range []string{"healthcheck.lua", "http.conf", "upstream.conf", "location.conf"} {
+		for _, name := range []string{"init_worker.lua", "healthcheck.lua", "http.conf", "upstream.conf", "location.conf"} {
 			if err := renderFile(source, dir, name+".tmpl", "deploy/openresty/"+name, p); err != nil {
 				return err
 			}

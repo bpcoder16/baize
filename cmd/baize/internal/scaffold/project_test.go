@@ -687,7 +687,14 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				t.Error("missing probe header or gateway setup instructions")
 			}
 			http := read("deploy/openresty/http.conf")
-			for _, want := range []string{"lua/order-service/healthcheck.lua", "listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()", "log_format baize_access", "$upstream_http_pixiu_log_id"} {
+			if strings.Contains(http, p.Name) || strings.Count(http, "init_worker_by_lua_file lua/init_worker.lua;") != 1 {
+				t.Error("http.conf must load the shared worker entry without a project name")
+			}
+			worker := read("deploy/openresty/init_worker.lua")
+			if strings.Count(worker, "require ") != 1 || !strings.Contains(worker, `require "order-service.healthcheck"`) {
+				t.Errorf("unexpected worker registration:\n%s", worker)
+			}
+			for _, want := range []string{"listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()", "log_format baize_access", "$upstream_http_pixiu_log_id"} {
 				if !strings.Contains(http, want) {
 					t.Errorf("http.conf missing %q", want)
 				}

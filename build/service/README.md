@@ -8,7 +8,7 @@ Linux amd64 的生产包和测试包都附带 `bin/deploy_local_node.sh`。在�
 
 ## 配置探针
 
-首次接入请按[OpenResty 反向代理与主动健康检查](healthcheck/README.md)配置网关并验证摘流和恢复。`baize new` 为选择了 HTTP 或 Realtime 的项目生成 `deploy/openresty/`。生产包和测试包均按原路径复制该目录，目录不存在时跳过。网关仍需单独部署。在网关的 `http` 块中引入公共 `http.conf` 和各项目的 `upstream.conf`，在业务 `server` 中引入 `location.conf`。单节点发布脚本使用固定等待时间，不查询网关状态。
+首次接入请按[OpenResty 反向代理与主动健康检查](healthcheck/README.md)配置网关并验证摘流和恢复。`baize new` 为选择了 HTTP 或 Realtime 的项目生成 `deploy/openresty/`。生产包和测试包均按原路径复制该目录，目录不存在时跳过。网关仍需单独部署。多个项目共用一份 `http.conf` 和 `lua/init_worker.lua`，新增项目时在公共入口追加对应的 `require`，保留已有注册。在网关的 `http` 块中引入公共 `http.conf` 和各项目的 `upstream.conf`，在业务 `server` 中引入 `location.conf`。单节点发布脚本使用固定等待时间，不查询网关状态。
 
 Gin 和每个启用的 Realtime 实例都内置 `/health` 和 `/ready`。**升级时请删除 `conf/gin.yaml` 和 `conf/realtime.<实例名>.yaml` 中的 `drainProbes` 键**，包括值为 `true` 的旧配置。保留该键会触发未知字段错误。宿主自定义路由应避开这两个路径。配置远端 OpenResty 主动探测每个对外端口的 `GET /ready`。可接流时 Gin 返回 200，Realtime 返回 204，摘流时都返回 503。Gin 启用 `requireLogID` 时，网关探测请求也要携带 `PIXIU-Log-Id`。首次使用前应先让线上节点运行支持探针的版本，并确认 OpenResty 已开始探测。
 

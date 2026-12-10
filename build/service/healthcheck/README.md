@@ -7,16 +7,21 @@
 | HTTP Gin | 200 | 503 | 200 |
 | Realtime | 204 | 503 | 200 |
 
-## 1. 选择需要部署的文件
+## 1. 从发布包找到五个网关文件
 
-以 `baize new --service http --service realtime:app order-service` 为例。脚手架在宿主的 `deploy/openresty/` 中生成本文和下面四个文件。仅选择 HTTP 或 Realtime 时，只生成对应的后端组、路由和探测调用。纯后台项目跳过整个目录。
+以 `baize new --service http --service realtime:app order-service` 为例。脚手架在宿主的 `deploy/openresty/` 中生成本文和下面五个文件。仅选择 HTTP 或 Realtime 时，只生成对应的后端组、路由和探测调用。纯后台项目跳过整个目录。
 
-| 文件 | 部署位置或引入范围 | 上线前核对 |
+以下假设网关运行前缀为 `/www/server/nginx`，主配置为 `/www/server/nginx/conf/nginx.conf`。从生产包的 `output/deploy/openresty/` 或测试包的 `output-test/deploy/openresty/` 取出以下文件，部署到运行 OpenResty 的机器。应用和网关分开部署时，单独更新应用节点不会改变网关配置。
+
+| 包内文件 | 网关上的目标路径（以 `order-service` 为例） | 加载方式 |
 | --- | --- | --- |
-| `http.conf` | 网关的 `http {}` 内，只引入一次 | Lua 路径、共享字典、worker 入口、Upgrade 映射、日志格式、状态页端口 |
-| `upstream.conf` | 每个项目在 `http {}` 内引入一份 | 把两台示例节点换成实际内网地址，按部署规模增删节点 |
-| `location.conf` | 对应站点的 `server {}` 内 | 业务路径、日志路径、代理头和超时 |
-| `healthcheck.lua` | 网关运行前缀下的 `lua/<项目名>/` | 组名、Host、就绪路径和成功码 |
+| `init_worker.lua` | `/www/server/nginx/lua/init_worker.lua` | 由 `http.conf` 加载，网关共用，已存在时只追加新项目的注册行 |
+| `healthcheck.lua` | `/www/server/nginx/lua/order-service/healthcheck.lua` | 由公共入口的 `require "order-service.healthcheck"` 加载 |
+| `http.conf` | `/www/server/nginx/conf/baize/http.conf` | 在 `http {}` 内引入一次，整台网关共用 |
+| `upstream.conf` | `/www/server/nginx/conf/baize/order-service/upstream.conf` | 在 `http {}` 内按项目引入 |
+| `location.conf` | `/www/server/nginx/conf/baize/order-service/location.conf` | 在对应业务站点的 `server {}` 内引入 |
+
+单项目和多项目都使用 `init_worker_by_lua_file lua/init_worker.lua;`。**Lua 目录取项目原名**，例如 `order-service` 保留连字符。三个 `.conf` 文件的位置可以自选，只要第 3 步的 `include` 指向实际文件即可。
 
 宿主存在 `deploy/openresty/` 时，`make package` 和 `make package-test` 将整个目录原样复制到各自输出目录，默认分别为 `output/deploy/openresty/` 和 `output-test/deploy/openresty/`。目录不存在时跳过，复用输出目录时不会清除旧文件。打包保留宿主修改，网关仍需单独部署。
 
@@ -45,7 +50,7 @@ for ip in 10.0.0.11 10.0.0.12; do
 done
 ```
 
-## 2. 安装依赖并放置脚本
+## 2. 在网关安装依赖并复制文件
 
 在网关上检查 [lua-resty-upstream-healthcheck](https://github.com/openresty/lua-resty-upstream-healthcheck) 是否可加载。有 `resty` 命令时执行第一行，缺少模块时使用 [OPM](https://opm.openresty.org/package/openresty/lua-resty-upstream-healthcheck/) 安装后重试。
 
@@ -55,23 +60,34 @@ resty -e 'require "resty.upstream.healthcheck"'
 opm get openresty/lua-resty-upstream-healthcheck
 ```
 
-以下假定运行前缀为 `/usr/local/openresty/nginx`，主配置为该目录下的 `conf/nginx.conf`。请按实际安装调整。先编辑 `upstream.conf` 和 `location.conf`，再将生成目录上传至网关。在上传目录执行以下首次安装示例，替换项目名。已有文件先备份并核对差异，保留现网修改。
+复制前先将 `upstream.conf` 中的 `10.0.0.11` 和 `10.0.0.12` 换为实际节点，核对端口和节点数量。检查 `location.conf` 中的 `/v1/` 和 `/ws/app` 是否与业务路由一致。两份文件的后端组名必须与 `healthcheck.lua` 的 `check()` 调用一致。
+
+### 首次部署
+
+在网关上进入上传后的目录（`ls` 应能看到上述五个文件），按实际运行前缀和项目名调整以下变量。已有项目文件先备份并核对差异，保留现网修改。
 
 ```sh
-prefix=/usr/local/openresty/nginx
+prefix=/www/server/nginx
 project=order-service
 mkdir -p "$prefix/lua/$project" "$prefix/conf/baize/$project"
 install -m 644 healthcheck.lua "$prefix/lua/$project/healthcheck.lua"
 install -m 644 upstream.conf location.conf "$prefix/conf/baize/$project/"
-# 网关级配置只安装一次，后续项目复用。
-install -m 644 http.conf "$prefix/conf/baize/http.conf"
+# 已有公共配置时保留原文件，按第 3 步合并 worker 入口。
+if [ ! -e "$prefix/conf/baize/http.conf" ]; then
+    install -m 644 http.conf "$prefix/conf/baize/http.conf"
+fi
+if [ ! -e "$prefix/lua/init_worker.lua" ]; then
+    install -m 644 init_worker.lua "$prefix/lua/init_worker.lua"
+fi
 ```
+
+首次安装的 `init_worker.lua` 已包含当前项目的注册行。上面的命令会跳过已有的公共文件，不会自动合并项目清单。
 
 `http.conf` 的 `$prefix` 和相对 Lua 文件路径使用 OpenResty 运行前缀。若使用自定义 Lua 根目录，需同时调整 `lua_package_path` 中的 `?.lua`、`?/init.lua` 两项与 `init_worker_by_lua_file` 的文件位置。保留 `;;` 以继续搜索默认路径，并确保 worker 能读取脚本。
 
 ## 3. 在 nginx.conf 引入配置
 
-把下列三条 `include` 放到现有配置的对应层级，替换项目目录。相对 include 路径以主配置所在目录为基准。已有站点只需在其 `server` 内引入路由，沿用现有域名、证书和监听端口。避免用通配符把三个文件加载到同一层。
+在 `/www/server/nginx/conf/nginx.conf` 已有的 `http {}` 中加入前两条 `include`，放在加载站点配置之前。第三条放入业务站点已有的 `server {}`，即使该站点单独保存在其他文件中也一样。以下仅示意嵌套位置，保留现有域名、证书和端口。相对 `include` 路径以主配置所在目录为基准。不要用通配符把三个文件加载到同一层。
 
 ```nginx
 http {
@@ -89,16 +105,26 @@ http {
 
 若网关已有 Lua 搜索路径、名为 `healthcheck` 的共享字典、`baize_access` 日志格式、`$baize_connection_upgrade` 映射或本机 18080 监听，请合并或调整冲突项。共享字典名须与 Lua 的 `shm` 一致。`lua_socket_log_errors off` 在整个 http 范围生效，已有其他 Lua 服务时按网关的错误日志策略决定是否保留。
 
-### 多个项目共用网关
+### 在同一网关新增项目
 
-每个项目分别安装自己的 Lua、upstream 和 location 文件。所有项目共用同一份 `http.conf` 和一个状态页。检查各项目的 upstream 名称是否唯一，例如 `order-service` 和 `order_service` 会生成相同前缀。必要时同步改动三处组名，包括 Lua 调用、upstream 声明和 `proxy_pass`。
+以新增 `account-service` 为例。**保留网关现有的 `http.conf` 和 `init_worker.lua`，不要用新项目包中的文件覆盖它们。**
 
-只保留一个 worker 初始化入口。已有 `init_worker_by_lua_block` 或 `init_worker_by_lua_file` 时，移除示例中重复的入口指令，在原入口追加项目加载逻辑。单项目扩展为多项目时，将 `http.conf` 中的入口改为 `init_worker_by_lua_file lua/init_worker.lua;`，新建 `$prefix/lua/init_worker.lua`，每个已部署项目加载一次。
+1. 按第 2 步部署新项目的 `healthcheck.lua`、`upstream.conf` 和 `location.conf`，将 `project` 改为 `account-service`。
+2. 在已有 `http {}` 中追加 `include baize/account-service/upstream.conf;`，在新项目的业务 `server {}` 中加入 `include baize/account-service/location.conf;`。公共 `http.conf` 只引入一次。
+3. 将新项目包中 `init_worker.lua` 的一行 `require` 追加到网关的 `/www/server/nginx/lua/init_worker.lua`。每个项目只注册一次，无论它有几个监听端口。合并后的示例如下。
 
 ```lua
 require "order-service.healthcheck"
 require "account-service.healthcheck"
 ```
+
+按第 5 步重载并确认状态页同时列出新旧项目的所有后端组。注意 `order-service` 和 `order_service` 会生成相同的组名前缀。若有冲突，需同步修改 Lua 调用、upstream 声明和 `proxy_pass`。
+
+### 更新已有项目
+
+应用滚动发布时，网关配置未变就无需重新安装。若路由、节点或探测规则变化，核对并更新该项目的三个独立文件，保留公共文件和已有注册行，按第 5 步验证。新增 Realtime 实例也无需再追加 `require`。
+
+旧版网关若直接加载 `lua/order-service/healthcheck.lua`，先准备包含所有现有项目的公共 `lua/init_worker.lua`，再将原指令替换为 `init_worker_by_lua_file lua/init_worker.lua;`。若网关已有其他 worker 初始化任务，在原入口合并注册行并保留原有任务，确保只有一个 `init_worker_by_lua_block` 或 `init_worker_by_lua_file` 入口。
 
 ## 4. 核对代理行为和日志
 
@@ -111,11 +137,13 @@ require "account-service.healthcheck"
 
 ## 5. 加载并验证摘流
 
-使用与运行实例一致的二进制、前缀和配置文件。配置检查通过后再重载，并检查错误日志和状态页。语法检查无法确认 worker 已成功启动探测。
+使用与运行实例一致的二进制、前缀和配置文件。以下假设网关程序为 `/www/server/nginx/sbin/nginx`，已包含 OpenResty 所需模块。按实际安装修改命令和日志路径。配置检查通过后再重载，并检查错误日志和状态页。语法检查无法确认 worker 已成功启动探测。
 
 ```sh
-openresty -t && openresty -s reload
-tail -n 50 /usr/local/openresty/nginx/logs/error.log
+prefix=/www/server/nginx
+"$prefix/sbin/nginx" -p "$prefix/" -c conf/nginx.conf -t &&
+    "$prefix/sbin/nginx" -p "$prefix/" -c conf/nginx.conf -s reload
+tail -n 50 "$prefix/logs/error.log"
 curl -fsS http://127.0.0.1:18080/__upstream_health
 ```
 

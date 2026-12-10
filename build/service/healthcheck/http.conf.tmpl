@@ -1,8 +1,8 @@
-# 在 http 块内引入一次。多项目共用网关时，合并到同一个 worker 初始化入口。
+# 在 http 块内引入一次。新增项目时只在公共 init_worker.lua 中追加注册。
 lua_package_path "$prefix/lua/?.lua;$prefix/lua/?/init.lua;;";
 lua_shared_dict healthcheck 1m;
 lua_socket_log_errors off;
-init_worker_by_lua_file lua/[[.Name]]/healthcheck.lua;
+init_worker_by_lua_file lua/init_worker.lua;
 
 map $http_upgrade $baize_connection_upgrade {
     default upgrade;
