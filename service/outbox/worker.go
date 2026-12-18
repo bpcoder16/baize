@@ -95,7 +95,8 @@ func (w *Worker) RetryPending(ctx context.Context, batchSize int) error {
 		cursor = *previous
 	}
 	scanErr := w.store.ResumePending(ctx, w.handlerType, batchSize, &cursor, func(id int64) error {
-		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		// 单条计时覆盖持锁读、发布和回写，避免整轮保留每条任务的下游明细。
+		attemptCtx, cancel := context.WithTimeout(logit.NewDurationScope(ctx), 5*time.Second)
 		defer cancel()
 		// 从库上的候选可能已在主库发送完毕，持锁后复核类型和状态。
 		taskErr, storageErr := w.send(attemptCtx, id, &w.handlerType)

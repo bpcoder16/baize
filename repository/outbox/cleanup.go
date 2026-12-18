@@ -7,6 +7,7 @@ import (
 
 	"github.com/bpcoder16/baize/constant"
 	outboxerr "github.com/bpcoder16/baize/error/outbox"
+	"github.com/bpcoder16/pixiu/logit"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -20,8 +21,8 @@ func (s *Store) cleanFinished(ctx context.Context, db *gorm.DB, handlerType cons
 	cutoff := time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
 	for _, state := range []constant.OutboxStatus{constant.OutboxSucceeded, constant.OutboxFailed} {
 		for inCleanupWindow(time.Now().In(s.cfg.Location)) {
-			// 限制单批占用连接和等待锁的时间，已提交批次在取消或后续失败时仍有效。
-			batchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			// 每批独立计时并限制占用连接和等待锁的时间，已提交批次在取消或后续失败时仍有效。
+			batchCtx, cancel := context.WithTimeout(logit.NewDurationScope(ctx), 3*time.Second)
 			count, err := s.deleteFinishedBatch(db.WithContext(batchCtx), handlerType, state, cutoff, batchSize)
 			cancel()
 			if err != nil {
