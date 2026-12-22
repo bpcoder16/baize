@@ -16,7 +16,7 @@
 //		})
 //	}
 //	server, err := realtime.NewServer(realtime.Config{
-//		Authenticate: func(ctx context.Context, r *http.Request) (realtime.ClientInfo, error) {
+//		Authenticate: func(ctx context.Context, r *http.Request, clientIP string) (realtime.ClientInfo, error) {
 //			// 示例显式允许匿名；生产业务应校验凭据并返回用户、设备等可信信息。
 //			return realtime.ClientInfo{}, nil
 //		},
@@ -36,6 +36,14 @@
 // 默认未命中回复 request.error / NOT_FOUND，可用 Config.OnNotFound 定制。
 // Authenticate 和 RegisterHandlers 必填。NewServer 只构造，Run 一次并阻塞到真实收尾。
 // Run 前或 Stop 后拒绝握手。HTTP 关闭不自动关闭已升级连接。
+// Server.ServeHTTP 默认使用 Transport.TrustedProxies。同一 Server 的所有入口共用代理配置。
+// 命名实例可在 Register 时覆盖，登记后不支持修改可信代理。
+// 使用 realtimeboot.Service 时，省略 trustedProxies、只写键名或填 null 都会沿用工厂配置。
+// 显式设置 [] 或空字符串 "" 会关闭代理信任。
+// Authenticate 新增第三个参数 clientIP，不需要时可写为 _ string。
+// 独立监听和直接挂载均在认证前解析一次客户端 IP，Session 和复核复用该结果。
+// 调用方和前置中间件必须保留 HTTP Server 填写的 Request.RemoteAddr，不得按转发头改写。
+// 无法识别对端时 clientIP 为空，依赖 IP 的认证应拒绝此类请求。
 // 关闭时 Stop 全部服务，再以同一总期限 Wait；失败时 Cancel，共享资源随后回收，日志最后关闭。
 // Stop 不取消已经接纳的业务，Wait 超时只结束等待，Done 只在回调和网络实际结束后关闭。
 //
@@ -86,6 +94,7 @@
 // NewState 为每个连接返回独立的业务对象，State 返回对象本身，不做深拷贝或自动加锁。
 // 工厂仅做快速内存初始化；业务自定义结构负责并发安全，可在 OnClose 中释放资源。
 // OnOpen 与业务 Handler 同连接串行，Revalidate 基于固定身份并发执行。
+// NewState、Revalidate 和 Session.Info() 中的 ClientInfo 都可通过 info.ClientIP() 读取会话 IP。
 // OnClose 等待网络和在途回调完成，OnOpen 失败也会清理已发布的业务会话；
 // 初始化前断开或 NewState panic 时可能不创建业务会话，因此不调用业务 OnClose。
 // 清理 I/O 使用 OnClose 的 ctx，不使用已取消的 Session.Context；它独立于断连取消，
@@ -95,7 +104,9 @@
 //
 // # 命名实例
 //
-// 宿主在启动阶段用 realtime.Register(name, server) 登记新建的 Server，
+// 宿主在启动阶段用 realtime.Register(name, server, nil) 登记新建的 Server，沿用其可信代理配置。
+// 用 websocketx.ParseTrustedProxies 解析得到 parsed 后，第三个参数传 &parsed 可完整替换原列表。
+// 传入 &websocketx.TrustedProxies{} 关闭代理信任。
 // 运行和关闭由宿主管理。业务通过 realtime.Named(name) 取得同一实例：
 //
 //	server := realtime.Named("app")
@@ -104,7 +115,7 @@
 //		Data: wrapperspb.String("updated"),
 //	})
 //
-// 注册只保存引用，不启动任务、不关闭实例、不自动替换；名称未知时 Named panic。
+// 注册表只保存引用，不启动任务、不关闭实例、不自动替换。名称未知时 Named panic。
 // 需要处理实例未登记的情况时可使用 Lookup(name)，检查返回的布尔值。
 // 关闭后 Named 仍返回原对象，其投递方法返回关闭错误。初始化完成后只查询，不重新登记。
 //

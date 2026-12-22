@@ -19,7 +19,7 @@ func TestNamedServerRegistrationAndLifecycle(t *testing.T) {
 	}
 	app, other := newServer(), newServer()
 	name := uuid.New().String()
-	if err := Register(name, app); err != nil {
+	if err := Register(name, app, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := Lookup(name); !ok || got != app {
@@ -31,16 +31,16 @@ func TestNamedServerRegistrationAndLifecycle(t *testing.T) {
 	if Named(name) != app || app.Ready() {
 		t.Fatal("登记应返回同一实例，且不自动运行")
 	}
-	if err := Register(name, other); err == nil {
+	if err := Register(name, other, nil); err == nil {
 		t.Fatal("重复名称应被拒绝")
 	}
-	if err := Register(name+"-alias", app); err == nil {
+	if err := Register(name+"-alias", app, nil); err == nil {
 		t.Fatal("同一 Server 不能登记多个实例名")
 	}
-	if err := Register(" ", other); err == nil {
+	if err := Register(" ", other, nil); err == nil {
 		t.Fatal("空白名称应被拒绝")
 	}
-	if err := Register(name+"-nil", nil); err == nil {
+	if err := Register(name+"-nil", nil, nil); err == nil {
 		t.Fatal("nil Server 应被拒绝")
 	}
 	var wg sync.WaitGroup
@@ -66,10 +66,10 @@ func TestNamedServerRegistrationAndLifecycle(t *testing.T) {
 		default:
 		}
 	}
-	if err := Register(name+"-running", other); err != nil {
+	if err := Register(name+"-running", other, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := Register(name+"-started", app); err == nil {
+	if err := Register(name+"-started", app, nil); err == nil {
 		t.Fatal("运行中的 Server 应被拒绝")
 	}
 	app.Cancel()

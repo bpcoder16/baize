@@ -36,7 +36,7 @@ func TestPushTargets(t *testing.T) {
 
 func TestPushToOnlineTargets(t *testing.T) {
 	cfg := baseConfig()
-	cfg.Authenticate = func(_ context.Context, r *http.Request) (ClientInfo, error) {
+	cfg.Authenticate = func(_ context.Context, r *http.Request, _ string) (ClientInfo, error) {
 		return ClientInfo{
 			UserID:   r.Header.Get("X-User"),
 			DeviceID: r.Header.Get("X-Device"),

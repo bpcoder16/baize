@@ -77,7 +77,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 	}
 	if p.Features["http"] || p.Features["realtime"] {
 		// 网关文件与示例配置取自同一版本，随应用打包、单独部署。
-		source := os.DirFS(filepath.Join(baizeDir, "build/service/healthcheck"))
+		source := os.DirFS(filepath.Join(baizeDir, "build/service/openresty"))
 		doc, err := fs.ReadFile(source, "README.md")
 		if err != nil {
 			return err
@@ -85,15 +85,15 @@ func (p *project) render(dir, baizeDir, version string) error {
 		if err := writeFile(dir, "deploy/openresty/README.md", doc); err != nil {
 			return err
 		}
-		// 以网关运行前缀为根保留安装路径，项目目录与 Lua require 使用相同的原名。
-		for _, dest := range []string{
-			"lua/init_worker.lua",
-			path.Join("lua", p.Name, "healthcheck.lua"),
-			"conf/baize/http.conf",
-			path.Join("conf/baize", p.Name, "upstream.conf"),
-			path.Join("conf/baize", p.Name, "location.conf"),
+		// 沿用 Qilin 示例的目录结构，只替换路径中的项目名，公共配置和探针清单由网关维护。
+		for _, name := range []string{
+			"conf.d/10-example-service.conf",
+			"conf.d/baize/example-service/upstream.conf",
+			"conf.d/baize/example-service/location.conf",
+			"lua/lib/example-service/healthcheck.lua",
 		} {
-			if err := renderFile(source, dir, path.Base(dest)+".tmpl", "deploy/openresty/"+dest, p); err != nil {
+			dest := strings.ReplaceAll(name, "example-service", p.Name)
+			if err := renderFile(source, dir, name+".tmpl", "deploy/openresty/"+dest, p); err != nil {
 				return err
 			}
 		}

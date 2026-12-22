@@ -4,6 +4,8 @@
 [[if index .Features "http"]]
 # HTTP Gin
 upstream [[.UpstreamPrefix]]_http {
+    zone [[.UpstreamPrefix]]_http 512k;
+
     # 主节点
     server 10.0.0.11:8888 weight=1 max_fails=0;
     server 10.0.0.12:8888 weight=1 max_fails=0;
@@ -17,6 +19,8 @@ upstream [[.UpstreamPrefix]]_http {
 [[end]][[range .RealtimeInstances]]
 # WebSocket 实例 [[.Name]]
 upstream [[$.UpstreamPrefix]]_ws_[[.Name]] {
+    zone [[$.UpstreamPrefix]]_ws_[[.Name]] 512k;
+
     # 主节点
     server 10.0.0.11:[[.Port]] weight=1 max_fails=0;
     server 10.0.0.12:[[.Port]] weight=1 max_fails=0;

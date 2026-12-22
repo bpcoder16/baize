@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+
+	"github.com/bpcoder16/pixiu/infra/websocketx"
 )
 
 // 注册表只保存引用，运行及关闭始终由 Service 或其他显式生命周期管理器接管。
@@ -16,9 +18,11 @@ var namedServers = struct {
 }
 
 // Register 登记全新且未运行的 Server。启动阶段串行登记完成后再启动服务。
+// proxies 为 nil 时沿用原配置，否则完整替换代理列表。指向零值时关闭代理信任。
+// 所有校验通过后才设置可信代理并发布实例，登记失败不修改实例。
 // 空白名称、nil/无效实例、重复名称或同一实例的第二个名称返回错误，保留原登记。
 // 不自动运行、不拥有 Server；调用方仍负责关闭未交给 Service 的实例。
-func Register(name string, server *Server) error {
+func Register(name string, server *Server, proxies *websocketx.TrustedProxies) error {
 	if strings.TrimSpace(name) == "" || server == nil || server.endpoint == nil ||
 		server.state.Load() != serverCreated || server.started.Load() {
 		return errors.New("realtime: registration requires a name and a new Server")
@@ -32,6 +36,9 @@ func Register(name string, server *Server) error {
 		if existing == server {
 			return fmt.Errorf("realtime: Server is already registered as %q", registered)
 		}
+	}
+	if proxies != nil {
+		server.endpoint.SetTrustedProxies(*proxies)
 	}
 	namedServers.servers[name] = server
 	return nil

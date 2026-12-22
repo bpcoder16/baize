@@ -18,6 +18,7 @@ import (
 	"github.com/bpcoder16/pixiu/infra/apprun"
 	"github.com/bpcoder16/pixiu/infra/configx"
 	"github.com/bpcoder16/pixiu/infra/httpserver"
+	"github.com/bpcoder16/pixiu/infra/websocketx"
 )
 
 const (
@@ -26,8 +27,10 @@ const (
 )
 
 type fileConfig struct {
-	HTTP httpserver.Config `mapstructure:",squash"`
-	Path string            `mapstructure:"path"`
+	HTTP           httpserver.Config `mapstructure:",squash"`
+	Path           string            `mapstructure:"path"`
+	TrustedProxies []string          `mapstructure:"trustedProxies"`
+	proxies        *websocketx.TrustedProxies
 }
 
 // Service 声明 realtime:<name>。启用时 Build 读取 realtime.<name>.yaml，再调用工厂。
@@ -62,7 +65,7 @@ func Service(name string, newServer func() (*realtime.Server, error)) bootstrap.
 			}
 			s.server, err = newServer()
 			if err == nil {
-				err = realtime.Register(name, s.server)
+				err = realtime.Register(name, s.server, cfg.proxies)
 			}
 			if err != nil {
 				s.http.Cancel()
@@ -92,6 +95,14 @@ func readConfig(filename string) (*fileConfig, error) {
 		strings.ContainsAny(cfg.Path, "{}?#% \t\r\n") ||
 		cfg.Path == healthPath || cfg.Path == readyPath {
 		return nil, fmt.Errorf("realtimeboot: %s requires a literal absolute path other than %s or %s", filename, healthPath, readyPath)
+	}
+	// nil 沿用工厂配置，显式空列表或空字符串解码为非 nil 的空切片，关闭代理信任。
+	if cfg.TrustedProxies != nil {
+		parsed, err := websocketx.ParseTrustedProxies(cfg.TrustedProxies)
+		if err != nil {
+			return nil, fmt.Errorf("realtimeboot: trustedProxies in %q: %w", filename, err)
+		}
+		cfg.proxies = &parsed
 	}
 	return cfg, nil
 }

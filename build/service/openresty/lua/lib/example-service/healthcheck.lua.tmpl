@@ -1,0 +1,6 @@
+local check = require "qilin.baize_ready"
+
+-- 每个对外监听端口对应一个 upstream，按网关配置调整组名和 Host。
+[[if index .Features "http"]]check("[[.UpstreamPrefix]]_http", "[[.Name]]", 200)
+[[end]][[range .RealtimeInstances]]check("[[$.UpstreamPrefix]]_ws_[[.Name]]", "[[$.Name]]", 204)
+[[end -]]

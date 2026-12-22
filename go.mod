@@ -7,7 +7,7 @@ require (
 	github.com/alibabacloud-go/tea v1.5.4
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
-	github.com/bpcoder16/pixiu v1.0.7
+	github.com/bpcoder16/pixiu v1.0.10
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-co-op/gocron-redis-lock/v2 v2.2.1
 	github.com/go-co-op/gocron/v2 v2.23.2
@@ -20,11 +20,11 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/swaggo/swag v1.16.6
 	golang.org/x/mod v0.43.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	google.golang.org/protobuf v1.36.12
 	gorm.io/driver/mysql v1.6.0
 	gorm.io/driver/postgres v1.6.3
-	gorm.io/gorm v1.31.2
+	gorm.io/gorm v1.31.3-0.20260914162115-b3d3bf219f02
 )
 
 require (
@@ -122,7 +122,7 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/arch v0.33.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

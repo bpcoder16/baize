@@ -50,6 +50,10 @@ func (s *Session) RemoteAddr() string       { return s.raw.RemoteAddr() }
 func (s *Session) Context() context.Context { return s.raw.Context() }
 func (s *Session) Done() <-chan struct{}    { return s.raw.Done() }
 
+// ClientIP 返回握手时按可信代理配置解析的客户端 IP，不含端口。
+// 未信任直连对端时使用其 IP，RemoteAddr 仍保留原始连接地址和端口。
+func (s *Session) ClientIP() string { return s.raw.ClientIP() }
+
 // Close 发起关闭并丢弃未写消息，不等待回调收尾；返回值沿用 websocketx。
 func (s *Session) Close(code int, reason string) (bool, error) {
 	return s.raw.Close(code, reason)

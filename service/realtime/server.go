@@ -72,8 +72,9 @@ func NewServer(cfg Config) (*Server, error) {
 	transport.Subprotocols = []string{SubprotocolJSON, SubprotocolProtobuf}
 	transport.RequireSubprotocol = true
 	transport.CheckReady = s.Ready
-	transport.Authenticate = func(ctx context.Context, r *http.Request) (websocketx.Identity, error) {
-		info, err := cfg.Authenticate(ctx, r)
+	transport.Authenticate = func(ctx context.Context, r *http.Request, clientIP string) (websocketx.Identity, error) {
+		info, err := cfg.Authenticate(ctx, r, clientIP)
+		info.clientIP = clientIP
 		return websocketx.Identity{
 			Subject: info.UserID,
 			Value:   info,
@@ -94,6 +95,7 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.Revalidate != nil {
 		transport.Revalidate = func(ctx context.Context, raw *websocketx.Session) error {
+			// 复核可能先于 OnOpen 执行，直接读取握手身份。
 			return cfg.Revalidate(ctx, raw.Identity().Value.(ClientInfo))
 		}
 	}
@@ -105,6 +107,8 @@ func NewServer(cfg Config) (*Server, error) {
 	return s, nil
 }
 
+// ServeHTTP 处理 WebSocket 握手。调用方和前置中间件不得改写 r.RemoteAddr，
+// 底层 Endpoint 依赖 HTTP Server 提供的直连地址判断代理是否可信。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.endpoint.ServeHTTP(w, r)
 }

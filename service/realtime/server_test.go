@@ -32,7 +32,7 @@ func testRoute(scene, action string, handler Handler) func(*Router) error {
 
 func baseConfig() Config {
 	return Config{
-		Authenticate: func(_ context.Context, r *http.Request) (ClientInfo, error) {
+		Authenticate: func(_ context.Context, r *http.Request, _ string) (ClientInfo, error) {
 			return ClientInfo{
 				UserID:   "user",
 				DeviceID: r.Header.Get("X-Device"),
@@ -255,7 +255,7 @@ func TestProtocolsRoundTripAndUnsolicitedSend(t *testing.T) {
 func TestNegotiationAuthenticationAndEarlyStop(t *testing.T) {
 	cfg := baseConfig()
 	var authCalls atomic.Int32
-	cfg.Authenticate = func(context.Context, *http.Request) (ClientInfo, error) {
+	cfg.Authenticate = func(context.Context, *http.Request, string) (ClientInfo, error) {
 		authCalls.Add(1)
 		return ClientInfo{}, errors.New("不得公开的凭据内容")
 	}
@@ -309,6 +309,33 @@ func TestNegotiationAuthenticationAndEarlyStop(t *testing.T) {
 	}
 	if err := early.Run(); !errors.Is(err, ErrStarted) {
 		t.Fatalf("重复 Run = %v", err)
+	}
+}
+
+func TestAuthenticateStoresClientIPInIdentity(t *testing.T) {
+	opened := make(chan *Session, 1)
+	cfg := baseConfig()
+	cfg.Authenticate = func(context.Context, *http.Request, string) (ClientInfo, error) {
+		// 模拟复用旧会话的身份，框架必须用本次握手的 IP 覆盖旧值。
+		return ClientInfo{clientIP: "192.0.2.1"}, nil
+	}
+	cfg.NewState = func(info ClientInfo) any { return info.ClientIP() }
+	cfg.OnOpen = func(_ context.Context, s *Session) error {
+		opened <- s
+		return nil
+	}
+	_, h := startTestServer(t, cfg)
+	dial(t, h, SubprotocolJSON)
+	s := await(t, opened)
+	want := s.ClientIP()
+	if got := s.raw.Identity().Value.(ClientInfo).ClientIP(); got != want {
+		t.Errorf("握手身份中的 IP = %q，期望 %q", got, want)
+	}
+	if got := s.State(); got != want {
+		t.Errorf("NewState 收到的 IP = %q，期望 %q", got, want)
+	}
+	if got := s.Info().ClientIP(); got != want {
+		t.Errorf("Session.Info().ClientIP() = %q，期望 %q", got, want)
 	}
 }
 

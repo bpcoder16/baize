@@ -180,6 +180,9 @@ func TestInitializationFailureAndRevalidationCleanup(t *testing.T) {
 			if mode == "revalidate" {
 				cfg.Transport.RevalidateInterval = time.Millisecond
 				cfg.Revalidate = func(_ context.Context, info ClientInfo) error {
+					if info.ClientIP() != "127.0.0.1" {
+						t.Errorf("直接挂载的复核地址 = %q", info.ClientIP())
+					}
 					if info.UserID != "user" || info.DeviceID != "device" {
 						t.Error("复核身份发生改变")
 					}
@@ -275,7 +278,7 @@ func TestReservedTransportConfiguration(t *testing.T) {
 		func(c *Config) { c.Transport.Subprotocols = []string{"other"} },
 		func(c *Config) { c.Transport.CheckReady = func() bool { return true } },
 		func(c *Config) {
-			c.Transport.Authenticate = func(context.Context, *http.Request) (websocketx.Identity, error) {
+			c.Transport.Authenticate = func(context.Context, *http.Request, string) (websocketx.Identity, error) {
 				return websocketx.Identity{}, nil
 			}
 		},

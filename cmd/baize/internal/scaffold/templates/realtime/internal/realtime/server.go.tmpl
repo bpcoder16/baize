@@ -15,11 +15,11 @@ func New[[.Prefix]]Server() (*realtime.Server, error) {
 	return realtime.NewServer(realtime.Config{
 		Transport: websocketx.Config{},
 		// 接入业务身份校验后返回已验证的用户信息。
-		Authenticate: func(ctx context.Context, request *http.Request) (realtime.ClientInfo, error) {
+		Authenticate: func(ctx context.Context, request *http.Request, clientIP string) (realtime.ClientInfo, error) {
 			return realtime.ClientInfo{}, errors.New("尚未配置 Realtime 握手认证")
 		},
 		RegisterHandlers: router.[[.Prefix]]RegisterHandlers,
-		// 复核不可变身份。
+		// 复核不可变身份，用 info.ClientIP() 获取握手时的客户端 IP。
 		Revalidate: func(ctx context.Context, info realtime.ClientInfo) error {
 			return nil
 		},

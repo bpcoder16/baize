@@ -1,0 +1,14 @@
+# 将站点放到 conf.d/ 顶层，域名加入 Lego 清单，探针在 lua/lib/baize_projects.lua 注册。
+include /etc/qilin/openresty/conf.d/baize/[[.Name]]/upstream.conf;
+
+server {
+    server_name [[.Name]].example.invalid;
+    include /etc/qilin/openresty/conf.d/snippets/https.inc;
+
+    include /etc/qilin/openresty/conf.d/baize/[[.Name]]/location.conf;
+
+    # 只开放业务路由，应用探针由网关直连后端。
+    location / {
+        return 404;
+    }
+}

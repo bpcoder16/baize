@@ -28,8 +28,12 @@ type ClientInfo struct {
 	// DeviceID 标识客户端设备。同一设备的多条连接各有独立的 Session.ID()。
 	DeviceID string
 	// Value 可保存业务定义的不可变信息，不得保存凭据、请求或可变共享状态。
-	Value any
+	Value    any
+	clientIP string // 业务认证回调返回后，由框架写入本次握手的 IP，覆盖旧值。
 }
+
+// ClientIP 返回握手时确定的客户端 IP，与 Session.ClientIP 一致。无法识别时返回空字符串。
+func (info ClientInfo) ClientIP() string { return info.clientIP }
 
 // Handler 处理同连接串行派发的请求；Message 及其正文只在回调期间有效。
 // 普通错误只进入脱敏观察；业务显式 ReplyError，避免将内部错误直接下发。
@@ -45,7 +49,8 @@ type Config struct {
 	// 零值默认 500，负值无效；重复订阅不占额外配额，超限时整批拒绝。
 	MaxTopicsPerSession int
 	// Authenticate 必填；业务允许匿名时需显式返回空身份。
-	Authenticate func(context.Context, *http.Request) (ClientInfo, error)
+	// clientIP 在认证前根据原始 Request.RemoteAddr 和可信代理配置解析，无法识别对端时为空。
+	Authenticate func(ctx context.Context, r *http.Request, clientIP string) (ClientInfo, error)
 	// NewState 仅做快速内存初始化，每个连接返回独立的业务状态。
 	// State 中的并发访问和资源释放由业务负责，库不做深拷贝。
 	NewState func(ClientInfo) any
@@ -59,6 +64,7 @@ type Config struct {
 	// 回调须响应取消；实际返回前 Session.Done/Server.Done 不关闭。
 	OnClose func(context.Context, *Session)
 	// Revalidate 复核不可变身份，可与 OnOpen 及业务 Handler 并发。
+	// 通过 info.ClientIP() 获取本次连接的客户端 IP。
 	Revalidate func(context.Context, ClientInfo) error
 }
 

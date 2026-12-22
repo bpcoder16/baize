@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,8 +60,9 @@ func services() []baize.Service {
 		),
 	}
 }`,
-				"openapi/v1.go": "@title shop",
-				"deploy/openresty/conf/baize/shop/location.conf": "error_log logs/shop/error.log warn;",
+				"openapi/v1.go":                                    "@title shop",
+				"deploy/openresty/conf.d/10-shop.conf":             "server_name shop.example.invalid;",
+				"deploy/openresty/conf.d/baize/shop/location.conf": "error_log /var/log/openresty/shop.error.log warn;",
 				"Makefile":                         "OPENAPI_MODULES ?= v1",
 				"conf.example/gin.yaml":            "",
 				"conf.example/http.yaml":           "",
@@ -541,6 +543,7 @@ func services() []baize.Service {
 				"bootstrap/service.go": `realtimeboot.Service(realtimeinfra.ApiReadName, realtime.NewApiReadServer),
 		realtimeboot.Service(realtimeinfra.ApiRead2Name, realtime.NewApiRead2Server),`,
 				"conf.example/realtime.api_read.yaml":    "/ws/api_read",
+				"internal/realtime/server.go":            "Authenticate: func(ctx context.Context, request *http.Request, clientIP string)",
 				"internal/realtime/router/apiread.go":    "func ApiReadRegisterHandlers",
 				"internal/realtime/router/apiread2.go":   "func ApiRead2RegisterHandlers",
 				"internal/realtime/router/tenanttest.go": "func TenantTestRegisterHandlers",
@@ -646,12 +649,12 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 	}{
 		{"empty", nil, nil},
 		{"background", []string{"cron", "nats-consumer:events"}, nil},
-		{"http", []string{"http"}, []string{`check("order_service_http", "order-service", "/ready", 200)`}},
-		{"realtime", []string{"realtime:app"}, []string{`check("order_service_ws_app", "order-service", "/ready", 204)`}},
+		{"http", []string{"http"}, []string{`check("order_service_http", "order-service", 200)`}},
+		{"realtime", []string{"realtime:app"}, []string{`check("order_service_ws_app", "order-service", 204)`}},
 		{"mixed", []string{"realtime:foo-bar", "http", "cron", "realtime:foo_bar"}, []string{
-			`check("order_service_http", "order-service", "/ready", 200)`,
-			`check("order_service_ws_foo-bar", "order-service", "/ready", 204)`,
-			`check("order_service_ws_foo_bar", "order-service", "/ready", 204)`,
+			`check("order_service_http", "order-service", 200)`,
+			`check("order_service_ws_foo-bar", "order-service", 204)`,
+			`check("order_service_ws_foo_bar", "order-service", 204)`,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -680,56 +683,65 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				}
 				return
 			}
-			for _, name := range []string{"init_worker.lua", "healthcheck.lua", "http.conf", "upstream.conf", "location.conf"} {
-				if _, err := os.Stat(filepath.Join(dir, "deploy/openresty", name)); !os.IsNotExist(err) {
-					t.Errorf("unexpected top-level gateway file %s (%v)", name, err)
+			// 项目包只交付本站点及其依赖，不能覆盖网关公共入口或项目清单。
+			root := filepath.Join(dir, "deploy/openresty")
+			var files []string
+			err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+				if err != nil || entry.IsDir() {
+					return err
 				}
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					return err
+				}
+				files = append(files, filepath.ToSlash(rel))
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			lua := read("deploy/openresty/lua/order-service/healthcheck.lua")
-			if strings.Count(lua, "\ncheck(") != len(tc.checks) || !strings.Contains(lua, strings.Join(tc.checks, "\n")) {
+			wantFiles := []string{
+				"README.md",
+				"conf.d/10-order-service.conf",
+				"conf.d/baize/order-service/location.conf",
+				"conf.d/baize/order-service/upstream.conf",
+				"lua/lib/order-service/healthcheck.lua",
+			}
+			if !slices.Equal(files, wantFiles) {
+				t.Fatalf("unexpected OpenResty files: %v", files)
+			}
+			site := read("deploy/openresty/conf.d/10-order-service.conf")
+			outer, server, found := strings.Cut(site, "server {")
+			if !found || !strings.Contains(outer, "include /etc/qilin/openresty/conf.d/baize/order-service/upstream.conf;") ||
+				!strings.Contains(server, "server_name order-service.example.invalid;") ||
+				!strings.Contains(server, "include /etc/qilin/openresty/conf.d/snippets/https.inc;") ||
+				!strings.Contains(server, "include /etc/qilin/openresty/conf.d/baize/order-service/location.conf;") ||
+				!strings.Contains(server, "location / {\n        return 404;\n    }") {
+				t.Errorf("unexpected OpenResty site:\n%s", site)
+			}
+			lua := read("deploy/openresty/lua/lib/order-service/healthcheck.lua")
+			if !strings.Contains(lua, `local check = require "qilin.baize_ready"`) ||
+				strings.Contains(lua, "spawn_checker") || strings.Contains(lua, "resty.upstream.healthcheck") ||
+				strings.Count(lua, "\ncheck(") != len(tc.checks) || !strings.Contains(lua, strings.Join(tc.checks, "\n")) {
 				t.Errorf("unexpected checks:\n%s", lua)
 			}
-			if !strings.Contains(lua, "PIXIU-Log-Id: gateway-probe") || !strings.Contains(read("deploy/openresty/README.md"), "init_worker_by_lua") {
-				t.Error("missing probe header or gateway setup instructions")
+			doc := read("deploy/openresty/README.md")
+			if !strings.Contains(doc, "baize-openresty-stack") || !strings.Contains(doc, "lua/lib/baize_projects.lua") ||
+				!strings.Contains(read("README.md"), "baize-openresty-stack") {
+				t.Error("missing Qilin gateway or probe registration instructions")
 			}
-			http := read("deploy/openresty/conf/baize/http.conf")
-			if strings.Contains(http, p.Name) || strings.Count(http, "init_worker_by_lua_file lua/init_worker.lua;") != 1 {
-				t.Error("http.conf must load the shared worker entry without a project name")
-			}
-			worker := read("deploy/openresty/lua/init_worker.lua")
-			if strings.Count(worker, "require ") != 1 || !strings.Contains(worker, `require "order-service.healthcheck"`) {
-				t.Errorf("unexpected worker registration:\n%s", worker)
-			}
-			for _, want := range []string{
-				"listen 127.0.0.1:18080;", "location = /__upstream_health", "deny all;", "ngx.worker.pid()",
-				"log_format baize_access\n", "log_format baize_access_json escape=json",
-				"$request_method $uri $server_protocol", "request_id=$request_id - log_id=$upstream_http_pixiu_log_id",
-				"msec=$msec", "hostname=$hostname", "scheme=$scheme", "request_completion=$request_completion",
-				`"msec":$msec`, `"hostname":"$hostname"`, `"scheme":"$scheme"`, `"request_completion":"$request_completion"`,
-				`"uri":"$uri"`, `"host":"$host"`,
-				`"request_id":"$request_id"`, `"log_id":"$upstream_http_pixiu_log_id"`,
-				`"status":$status`, `"request_length":$request_length`, `"body_bytes_sent":$body_bytes_sent`, `"request_time":$request_time`,
-				`"upstream":"$proxy_host"`, `"upstream_addr":"$upstream_addr"`, `"upstream_status":"$upstream_status"`,
-				`"upstream_connect_time":"$upstream_connect_time"`, `"upstream_header_time":"$upstream_header_time"`,
-				`"upstream_response_time":"$upstream_response_time"`,
-			} {
-				if !strings.Contains(http, want) {
-					t.Errorf("http.conf missing %q", want)
-				}
-			}
-			for _, field := range []string{"$request ", `$request"`, "$request_uri", "$args", "$http_referer", "$http_authorization", "$http_cookie"} {
-				if strings.Contains(http, field) {
-					t.Errorf("access log may expose sensitive data through %s", field)
-				}
-			}
-			upstreams := read("deploy/openresty/conf/baize/order-service/upstream.conf")
-			locations := read("deploy/openresty/conf/baize/order-service/location.conf")
-			if strings.Contains(http, "error_log ") {
-				t.Error("shared configuration must preserve the gateway error log")
-			}
+			upstreams := read("deploy/openresty/conf.d/baize/order-service/upstream.conf")
+			locations := read("deploy/openresty/conf.d/baize/order-service/location.conf")
 			for _, location := range strings.Split(locations, "\nlocation ")[1:] {
-				if strings.Count(location, "error_log ") != 1 || !strings.Contains(location, "\n    error_log logs/order-service/error.log warn;") {
-					route, _, _ := strings.Cut(location, " {")
+				route, _, _ := strings.Cut(location, " {")
+				snippet := "proxy-http.inc"
+				if strings.HasPrefix(route, "= /ws/") {
+					snippet = "proxy-websocket.inc"
+				}
+				if strings.Count(location, "include ") != 1 || !strings.Contains(location, "include /etc/qilin/openresty/conf.d/snippets/"+snippet+";") {
+					t.Errorf("expected only %s in location %s", snippet, route)
+				}
+				if strings.Count(location, "error_log ") != 1 || !strings.Contains(location, "\n    error_log /var/log/openresty/order-service.error.log warn;") {
 					t.Errorf("expected one project error log in location %s", route)
 				}
 			}
@@ -737,12 +749,14 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 			for _, line := range strings.Split(locations, "\n") {
 				line = strings.TrimSpace(line)
 				switch {
-				case line == "access_log logs/order-service/access.log baize_access_json;":
+				case line == "access_log /var/log/openresty/order-service.access.log baize_access_json;":
 					active++
-				case line == "# access_log logs/order-service/access.log baize_access;":
+				case line == "# access_log /var/log/openresty/order-service.access.log baize_access;":
 					optional++
 				case strings.HasPrefix(line, "access_log "):
 					t.Errorf("unexpected active access log: %s", line)
+				case strings.HasPrefix(line, "proxy_") && !strings.HasPrefix(line, "proxy_pass "):
+					t.Errorf("proxy policy must come from the gateway: %s", line)
 				}
 			}
 			if active != len(tc.checks) || optional != len(tc.checks) {
@@ -757,7 +771,11 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				if name, ok := strings.CutPrefix(service, "realtime:"); ok {
 					group, route, listen = "order_service_ws_"+name, "= /ws/"+name, port
 					port++
-					if !strings.Contains(read("conf.example/realtime."+name+".yaml"), fmt.Sprintf("127.0.0.1:%d", listen)) {
+					instance := read("conf.example/realtime." + name + ".yaml")
+					if !strings.Contains(instance, "\ntrustedProxies: []") {
+						t.Errorf("%s must default to untrusted proxies", service)
+					}
+					if !strings.Contains(instance, fmt.Sprintf("127.0.0.1:%d", listen)) {
 						t.Errorf("unexpected port for %s", service)
 					}
 				} else if service != "http" {
@@ -767,6 +785,9 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				block, _, closed := strings.Cut(rest, "}")
 				if !found || !closed || !strings.Contains(locations, "location "+route+" {\n    proxy_pass http://"+group+";") {
 					t.Errorf("incorrect proxy mapping for %s", service)
+				}
+				if strings.Count(block, "\n    zone ") != 1 || !strings.Contains(block, "\n    zone "+group+" 512k;") {
+					t.Errorf("%s must have one matching 512k zone", group)
 				}
 				for _, ip := range []string{"10.0.0.11", "10.0.0.12"} {
 					if !strings.Contains(block, fmt.Sprintf("server %s:%d weight=1 max_fails=0;", ip, listen)) {
@@ -780,10 +801,6 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				if strings.Contains(block, "keepalive 64;") != (service == "http") {
 					t.Errorf("unexpected keepalive configuration for %s", group)
 				}
-			}
-			if strings.Count(locations, "proxy_next_upstream off;") != port-8889 ||
-				strings.Count(locations, "proxy_set_header PIXIU-Log-Id $request_id;") != len(tc.checks) {
-				t.Error("unexpected handshake retry or trace header configuration")
 			}
 		})
 	}
