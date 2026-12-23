@@ -186,7 +186,9 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 同一工作区一次生成一套文档。`make openapi` 和 `make package-test` 共用暂存目录 `openapi/.baize-openapi.tmp`，并发的第二次生成会报错。若进程被强制终止，确认生成进程已经退出后可删除残留的暂存目录再重试。
 
-两个部署包都附带 `bin/deploy_local_node.sh`，供流水线逐台摘流、重启和恢复节点。在目标节点无参数执行该脚本。脚本摘流等待 30 秒，执行 `control restart`，成功后恢复接流并等待 10 秒。`control start` 和 `restart` 要求进程存活且同一轮所有 `/health` 返回 HTTP 200。[单节点滚动发布与调用示例](build/service/README.md)
+两个部署包都附带 `bin/deploy_local_node.sh`，供流水线逐台摘流、重启和恢复节点。该脚本要求程序的 `--health-targets` 能列出至少一个健康地址。对于[无健康探针的进程](build/service/README.md#无健康探针的进程)，请跳过该脚本，直接运行二进制文件。
+
+确认健康地址后，在目标节点无参数执行该脚本。脚本摘流等待 30 秒，执行 `control restart`，成功后恢复接流并等待 10 秒。`control start` 和 `restart` 要求进程存活且同一轮所有 `/health` 返回 HTTP 200。[单节点滚动发布与调用示例](build/service/README.md)
 
 生产包和测试包都附带 `bin/sync_files.sh`。预发流水线先解包，再从部署根目录运行 `./bin/sync_files.sh local`。预发服务重启成功后，运行 `./bin/sync_files.sh remote` 推送正式节点配置。[配置同步示例](build/service/README.md#预发机同步配置)
 
@@ -208,7 +210,11 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 每个进程只启动一份清单。`env.Init` 成功后，即使后续装配失败，退出清理也不会重置进程环境、`time.Local` 或所有命名注册表。需要重新装配时请启动新进程。锁执行器和 Realtime 服务的名称在进程内保留，停止服务或关闭后端后不要再通过这些名称发起业务调用。
 
-一次性任务可以只声明 `Resources` 和 `Prepare`，执行完成后自动退出。常驻服务收到停机信号时，先停收并排空，再逆序关闭资源，最后关闭日志。`app.yaml` 的 `disabledServices` 可以按类型或实例停用服务，例如 `nats-consumer:orders`。服务排空和资源关闭各有独立时限，默认各 30 秒。[应用配置](appconfig/doc.go) · [启动清单](bootstrap/plan.go)
+一次性任务可以只声明 `Resources` 和 `Prepare`，执行完成后自动退出。常驻服务收到停机信号时，先停收并排空，再逆序关闭资源，最后关闭日志。服务排空和资源关闭各有独立时限，默认各 30 秒。[应用配置](appconfig/doc.go) · [启动清单](bootstrap/plan.go)
+
+在 [app.yaml](conf.example/app.yaml) 的 `disabledServices` 中填写服务类型可停用该类型的全部服务。填写 `类型:实例名` 只停用完整名称匹配的实例，例如 `nats-consumer:orders`。
+
+**停用内置 HTTP、Cron 或 pprof 服务时，分别填写 `http`、`cron` 或 `pprof`。** 这三个内置服务没有实例名。`http:default`、`cron:default` 和 `pprof:default` 能通过格式校验，但不会停用对应的内置服务，也不会因未匹配而报错。
 
 ### 配置与适配器
 
@@ -222,12 +228,47 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 | 滚动发布探针 | Gin 和各 Realtime 实例内置 `GET /health` 和 `GET /ready`。升级时请从 `gin.yaml` 和 `realtime.<实例>.yaml` 删除旧键 `drainProbes`，保留该键会导致配置校验失败。从部署根目录启动时，`bin/control drain` 写入 `status/<程序名>/drain`，`undrain` 清除标记。Gin 的 `/health` 返回 200。Realtime 的 `/health` 在 WebSocket 服务运行时返回 200，尚未运行或已停收时返回 503。可接流时，两端的 `/ready` 分别返回 200、204。摘流或标记检查失败时，两端的 `/ready` 均返回 503。`requireLogID` 启用时 Gin 探针须携带 `PIXIU-Log-Id`。 |
 | WebSocket 客户端 IP | 在各 `realtime.<实例>.yaml` 的 `trustedProxies` 中填写服务实际看到的可信代理 IP 或 CIDR，与 `gin.yaml` 独立。`Build` 在发布实例前设置可信代理，同一 Server 的所有入口共用该配置。直接调用 `realtime.Register(name, server, nil)` 时沿用原配置，第三个参数传入 `&proxies` 可完整覆盖。省略 `trustedProxies`、只写 `trustedProxies:` 或填 `null` 时沿用工厂的 `Transport.TrustedProxies`，默认不信任任何代理。显式列表完整覆盖工厂配置，`[]` 和空字符串 `""` 都会关闭代理信任。独立监听和直接挂载均将客户端 IP 传给 `Authenticate(ctx, request, clientIP)`，旧回调须增加第三个参数。`ClientInfo` 新增内部字段，原来按位置赋值的结构体字面量须改用字段名。调用方和前置中间件不得改写 HTTP Server 填写的 `Request.RemoteAddr`，该地址用于判断代理是否可信。`Session.ClientIP()` 与 `Revalidate(ctx, info)` 中的 `info.ClientIP()` 返回同一握手地址，`Session.RemoteAddr()` 保留直连地址和端口。 |
 | HTTP、Cron 与 WebSocket | HTTP 监听和 Gin 中间件分别配置。服务间接口可在 `gin.yaml` 中设置 `requireLogID: true`，强制调用方传入 `PIXIU-Log-Id`。Cron 支持固定间隔、Cron 表达式和随机间隔，Realtime 使用独立监听地址。[HTTP](conf.example/http.yaml) · [Gin](conf.example/gin.yaml) · [Cron](conf.example/cron.yaml) · [Realtime](conf.example/realtime.app.yaml) |
+| Go 运行时诊断 | `pprofboot.Service()` 在独立回环端口提供进程级诊断，纯 Cron 和 NATS 进程也可使用。[pprof 配置](conf.example/pprof.yaml) |
 | Elasticsearch | 按集群主版本导入 `bootstrap/elasticsearchboot/v7`、`v8` 或 `v9`，启动时校验版本。[连接配置](conf.example/elasticsearch.default.yaml) |
 | 阿里云 | 按需声明对象存储、临时凭据或 Elasticsearch 管理端客户端。每个 OSS 实例绑定一个 Bucket。[OSS](conf.example/aliyunossx.default.yaml) · [STS](conf.example/aliyunstsx.oss.yaml) · [ES 管理端](conf.example/aliyunesx.search-control.yaml) |
 
 ClickHouse 通过 `clickhouseboot.Instances("analytics")` 声明命名实例，在 `clickhouse.analytics.yaml` 的 `nodes` 中列出可处理相同读写请求的节点。每个实例共用一个连接池，`connOpenStrategy` 只影响新建连接时的节点选择，`compression` 可按协议配置压缩算法和等级。需要读写分离时，分别声明读、写实例，由业务选择。
 
 通过 `client := clickhousex.Named("analytics")` 借用客户端，使用 `client.DB(ctx)` 读写。跨批写入使用 `confirmed, err := client.CreateInBatches(ctx, rows, size)`，每批单独提交。直接用 GORM 拆批可能只写入最后一批。出错时，`confirmed` 只统计已确认提交的行数，重试前需核实出错批次是否已写入。
+
+### 运行时诊断
+
+脚手架不会自动加入诊断服务。需要时导入 `github.com/bpcoder16/baize/bootstrap/pprofboot`，在 `Plan.Services` 中声明一次 `pprofboot.Service()`，并将 [pprof.yaml](conf.example/pprof.yaml) 复制到入口配置同目录。`addr` 默认 `127.0.0.1:6060`，只接受回环 IP 和非零端口。同机各进程须分配不同端口，监听失败会触发统一停机。诊断端口不提供健康探针，样本可能包含内部堆栈，请勿经业务网关转发。
+
+`pprof.yaml` 默认开放 `cpu`、`heap`、`allocs`、`goroutine` 和 `trace`。采集前已取消的请求会跳过。CPU 采样和执行跟踪按请求启动，取消请求会提前结束计时。关闭端点不会改变 Go 的堆采样率。
+
+| 诊断端点 | 默认采集时长 | 可请求时长 | 写入期限（从采集前开始计算） |
+|---|---|---|---|
+| CPU `profile` | 30 秒 | 1～30 秒 | 请求时长加 3 秒，最长 33 秒 |
+| 执行跟踪 `trace` | 1 秒 | 1～5 秒 | 请求时长加 1 秒，最长 6 秒 |
+
+CPU 停采后需要生成、压缩并写出样本，Trace 只需写完最后一批数据。预留时间不会延长采集。例如，`profile?seconds=10` 采样 10 秒，写入期限为 13 秒。服务保留 45 秒的整体写入超时。传输超时后请丢弃不完整的文件并重新采集。
+
+排查协程堆积时优先用 `go tool pprof` 查看默认二进制快照。需要逐个查看协程堆栈时再用 `goroutine?debug=2`。该模式会暂停业务协程，缓冲区扩容时可能多次暂停并增加临时内存开销。Go 1.27 会截断超过 64 MiB 的输出。
+
+开关修改后须重启。旧配置若显式写有 `trace: false`，升级后仍会关闭跟踪端点。删除该项或改为 `trace: true` 即可启用。
+
+在服务所在主机运行以下命令。每次只执行一项采集，并发采集返回 429。
+
+```bash
+curl -fsS http://127.0.0.1:6060/debug/pprof/
+go tool pprof 'http://127.0.0.1:6060/debug/pprof/profile?seconds=10'
+go tool pprof http://127.0.0.1:6060/debug/pprof/heap
+go tool pprof http://127.0.0.1:6060/debug/pprof/goroutine
+curl -fsS -o trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=3'
+go tool trace trace.out
+```
+
+只有 `mutex` 和 `block` 默认关闭。两者启用后持续采样，前者平均每 10 次锁竞争采一次，后者按 1 毫秒阻塞时间采样。排查时按需设为 `true` 并重启，排查后恢复配置并重启。
+
+与 HTTP、Cron 一样，`pprof` 可以单独声明。若 `disabledServices` 过滤后仅剩 `pprof`，进程仍可常驻，但 `bin/control start` 会因缺少健康地址而失败。此时请[直接运行二进制文件](build/service/README.md#无健康探针的进程)。已声明的服务全部禁用时，启动返回 `apprun.ErrNoServices` 并跳过资源初始化。
+
+在 `app.yaml` 设置 `disabledServices: [pprof]` 可跳过内置诊断服务的配置读取和构造。带实例名的规则只匹配完整服务名，`pprof:default` 不会停用名为 `pprof` 的内置服务。
 
 ### HTTP 下游客户端
 

@@ -1,10 +1,26 @@
 # 单节点滚动发布
 
-Linux amd64 的生产包和测试包都附带 `bin/deploy_local_node.sh`。在目标节点解包并更新配置后，从部署根目录执行以下命令。
+Linux amd64 的生产包和测试包都附带 `bin/deploy_local_node.sh`。滚动发布要求至少有一个启用的服务提供健康探针。若没有，请跳过滚动发布脚本，[直接运行二进制文件](#无健康探针的进程)。
+
+在目标节点解包并更新配置后，先按[配置探针](#配置探针)确认健康地址清单非空，再从部署根目录执行以下命令。
 
 ```bash
 ./bin/deploy_local_node.sh
 ```
+
+## 无健康探针的进程
+
+Cron、NATS 消费者和 pprof 都不提供 `/health`。如果 `disabledServices` 过滤后只剩这些服务中的一个或多个，程序仍可常驻。可在部署根目录直接启动程序。
+
+```bash
+"./bin/$(cat bin/.binary-name)" --conf ./conf/app.yaml
+```
+
+使用进程管理器时，将工作目录设为部署根目录，按 `bin/.binary-name` 中的程序名指定 `bin/` 下的可执行文件。
+
+无健康探针时，`--health-targets` 会报告 `no enabled services with health targets` 并以状态码 1 退出。`bin/control start` 无法启动程序。即使进程已在运行，`bin/control status` 也会返回失败。
+
+**不要对这类进程执行 `bin/control restart` 或 `bin/deploy_local_node.sh`。** `restart` 先停止旧进程，再检查健康地址，可能导致旧进程已停、新进程未启动。滚动发布脚本会调用 `restart`，失败后保留摘流标记。
 
 ## 配置探针
 
@@ -48,7 +64,7 @@ tar -xzf output.tgz
     --target /srv/example/conf \
     --backup /srv/example-config/backup
 
-# 按部署环境设置文件属主后重启服务。
+# 设置文件属主后重启服务。无健康探针时改用宿主的进程管理器重启。
 ./bin/control restart
 
 ./bin/sync_files.sh remote \

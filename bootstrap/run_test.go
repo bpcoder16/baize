@@ -21,7 +21,7 @@ import (
 func TestRunPlan(t *testing.T) {
 	mode := os.Getenv("BAIZE_TEST_PLAN")
 	if mode == "" {
-		for _, mode := range []string{"once", "log-error", "disabled", "serve", "cancel-resource-group", "cancel-prepare", "before-error", "after-error", "after-nil", "prepare-error", "build-error", "invalid-service", "unexpected-exit", "timeout"} {
+		for _, mode := range []string{"once", "log-error", "disabled", "pprof-only", "pprof-disabled", "serve", "cancel-resource-group", "cancel-prepare", "before-error", "after-error", "after-nil", "prepare-error", "build-error", "invalid-service", "unexpected-exit", "timeout"} {
 			t.Run(mode, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 				defer cancel()
@@ -40,6 +40,9 @@ func TestRunPlan(t *testing.T) {
 	body := "env: {appName: test, runMode: debug, timeLocation: UTC, localIP: 127.0.0.1}\nlog: {format: text, hookStd: false}\ndisabledServices: [http, 'nats-consumer:off']\nresourceCloseTimeout: 2s\n"
 	if mode == "timeout" {
 		body += "serviceShutdownTimeout: 50ms\n"
+	}
+	if mode == "pprof-disabled" {
+		body = strings.Replace(body, "[http,", "[pprof, http,", 1)
 	}
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -247,6 +250,13 @@ func TestRunPlan(t *testing.T) {
 		wantErr = apprun.ErrInvalidService
 		want = append(want, "build", "stop", "wait")
 	default:
+		switch mode {
+		case "pprof-only":
+			// 其他服务均被禁用时，pprof 仍按常驻服务的完整生命周期运行。
+			plan.Services[2].Name = "pprof"
+		case "pprof-disabled":
+			plan.Services = append(plan.Services, bootstrap.Service{Name: "pprof", Build: disabled})
+		}
 		want = append(want, "build", "run", "stop", "wait")
 		if mode == "unexpected-exit" {
 			wantErr = apprun.ErrUnexpectedExit
@@ -256,7 +266,7 @@ func TestRunPlan(t *testing.T) {
 			want = append(want, "cancel")
 		}
 	}
-	if mode != "disabled" {
+	if !errors.Is(wantErr, apprun.ErrNoServices) {
 		want = append(want, "close")
 	}
 	err := bootstrap.Run(ctx, path, plan)

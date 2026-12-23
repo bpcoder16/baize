@@ -7,12 +7,13 @@ const (
 	ServiceCron         = "cron"
 	ServiceNATSConsumer = "nats-consumer"
 	ServiceRealtime     = "realtime"
+	ServicePprof        = "pprof"
 )
 
 // IsServiceType 判断 kind 是否为 disabledServices 支持的服务类型。
 func IsServiceType(kind string) bool {
 	switch kind {
-	case ServiceHTTP, ServiceCron, ServiceNATSConsumer, ServiceRealtime:
+	case ServiceHTTP, ServiceCron, ServiceNATSConsumer, ServiceRealtime, ServicePprof:
 		return true
 	default:
 		return false

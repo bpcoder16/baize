@@ -8,12 +8,18 @@ import (
 )
 
 func TestOptionalServiceDependencies(t *testing.T) {
-	for _, pkg := range []string{".", "./httpboot", "./cronboot", "./natsboot", "./realtimeboot"} {
+	for _, pkg := range []string{".", "./httpboot", "./cronboot", "./natsboot", "./realtimeboot", "./pprofboot"} {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", pkg).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
 		deps := strings.Fields(string(out))
+		if slices.Contains(deps, "github.com/bpcoder16/pixiu/infra/pprofx") != (pkg == "./pprofboot") {
+			t.Errorf("%s 的 pprofx 依赖与服务声明不符", pkg)
+		}
+		if slices.Contains(deps, "net/http/pprof") {
+			t.Errorf("%s 向默认 HTTP 路由注册了诊断端点", pkg)
+		}
 		if slices.Contains(deps, "github.com/gin-gonic/gin") != (pkg == "./httpboot") {
 			t.Errorf("%s 的 Gin 依赖与服务声明不符", pkg)
 		}

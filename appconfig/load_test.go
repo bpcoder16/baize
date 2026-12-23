@@ -77,6 +77,19 @@ func TestLoadFormats(t *testing.T) {
 	}
 }
 
+func TestLoadNamedServiceRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.yaml")
+	writeConfig(t, path, "disabledServices: ['http:default', 'cron:default', 'pprof:default']\n")
+	cfg, err := appconfig.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"http:default", "cron:default", "pprof:default"}
+	if !slices.Equal(cfg.DisabledServices, want) {
+		t.Fatalf("disabledServices = %v, want %v", cfg.DisabledServices, want)
+	}
+}
+
 func TestLoadErrors(t *testing.T) {
 	for _, tc := range []struct{ body, field string }{
 		{"log:\n  caller: 'false'", "caller"},
@@ -89,6 +102,7 @@ func TestLoadErrors(t *testing.T) {
 		{"disabledServices: [crno]", "disabledServices[0]"},
 		{"disabledServices: [mysql]", "unknown service type"},
 		{"disabledServices: [http, 'realtime:']", "disabledServices[1]"},
+		{"disabledServices: ['pprof:']", "invalid instance name"},
 		{"disabledServices: ['nats-consumer:a:b']", "disabledServices[0]"},
 		{"disabledServices: ['http:a*b']", "disabledServices[0]"},
 	} {
