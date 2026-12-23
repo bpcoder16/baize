@@ -61,7 +61,7 @@ func (r resourceInstances) SingleDB() bool {
 
 // serviceSpec 定义 CLI 支持的服务类型及其参数校验规则。
 type serviceSpec struct {
-	kind     string // --service 接受的服务类型名。
+	kind     string // --service 接受的服务类型名，也是独立模板的目录名。
 	named    bool   // 为 true 时必须指定实例名，为 false 时省略实例名。
 	requires string // 依赖的资源类型。非空时必须选择同名资源实例。
 }
@@ -69,6 +69,7 @@ type serviceSpec struct {
 var serviceTypes = []serviceSpec{
 	{"http", false, ""},
 	{"cron", false, ""},
+	{"pprof", false, ""},
 	{"nats-consumer", true, "nats"},
 	{"realtime", true, ""},
 }
@@ -280,6 +281,9 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 		case "cron":
 			call = "cronboot.Service(cronrouter.Registry)"
 			p.configs = append(p.configs, configFile{sample: "cron", name: "cron"})
+		case "pprof":
+			call = "pprofboot.Service()"
+			p.configs = append(p.configs, configFile{sample: "pprof", name: "pprof"})
 		case "nats-consumer":
 			call = fmt.Sprintf("natsboot.ConsumerService(%s, natsrouter.JetStream, natsrouter.Core)", resourceReference)
 			p.configs = append(p.configs, configFile{sample: "nats-register.default", name: "nats-register." + name})

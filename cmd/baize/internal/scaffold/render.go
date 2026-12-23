@@ -128,10 +128,12 @@ func (p *project) render(dir, baizeDir, version string) error {
 		}
 	}
 	for _, s := range serviceTypes {
-		if p.Features[s.kind] {
-			if renderErr := p.renderTree(dir, s.kind); renderErr != nil {
-				return renderErr
-			}
+		// pprof 已由基础模板装配，配置也已复制，无需生成独立的业务代码。
+		if !p.Features[s.kind] || s.kind == "pprof" {
+			continue
+		}
+		if renderErr := p.renderTree(dir, s.kind); renderErr != nil {
+			return renderErr
 		}
 	}
 	for _, instance := range p.RealtimeInstances {

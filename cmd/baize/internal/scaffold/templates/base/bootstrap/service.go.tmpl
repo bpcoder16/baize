@@ -13,6 +13,7 @@ import (
 	[[if index .Features "http"]]"github.com/bpcoder16/baize/bootstrap/httpboot"
 	"github.com/bpcoder16/pixiu/infra/ginx"
 	[[end]][[if index .Features "cron"]]"github.com/bpcoder16/baize/bootstrap/cronboot"
+	[[end]][[if index .Features "pprof"]]"github.com/bpcoder16/baize/bootstrap/pprofboot"
 	[[end]][[if index .Features "nats-consumer"]]"github.com/bpcoder16/baize/bootstrap/natsboot"
 	[[end]][[if index .Features "realtime"]]"github.com/bpcoder16/baize/bootstrap/realtimeboot"
 	[[end]]

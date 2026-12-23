@@ -33,7 +33,15 @@ go run -tags=with_openapi .
 [[end]]
 [[if index .Features "cron"]]在 `internal/cron/handler/` 实现任务处理函数，在 `internal/cron/router/registry.go` 登记，并在 `conf/cron.yaml` 配置调度。
 [[end]]
-[[if index .Features "nats"]]消息发布代码放在 `internal/nats/publisher/`。
+[[if index .Features "pprof"]]pprof 使用独立的回环端口。默认可在服务所在主机访问 `http://127.0.0.1:6060/debug/pprof/` 查看可用端点。同机运行多个进程时，请在 `conf/pprof.yaml` 中为各进程配置不同的端口。修改配置后重启生效。
+
+诊断端口不提供健康探针，请勿通过网关转发。要停用诊断服务，请将 `pprof` 加入 `conf/app.yaml` 的 `disabledServices`。
+[[if eq (len .ServiceNames) 1]]
+仅声明 `pprof` 时，配置 `disabledServices: [pprof]` 会禁用全部服务。`bootstrap.Run` 返回 `apprun.ErrNoServices`，程序启动失败。
+[[else if or (index .Features "http") (index .Features "realtime")]]
+停用所有提供健康探针的服务后，启用的 `pprof` 仍可常驻。此时 `./bin/control start` 会因缺少健康探针而失败，请从部署根目录直接运行 `./bin/[[.Name]]`。
+[[end]]
+[[end]][[if index .Features "nats"]]消息发布代码放在 `internal/nats/publisher/`。
 [[end]]
 [[if index .Features "nats-consumer"]]在 `internal/nats/consumer/` 实现消息处理函数，在 `internal/nats/router/registry.go` 登记处理函数，并在对应的 `conf/nats-register.<实例>.yaml` 配置订阅。
 [[end]]

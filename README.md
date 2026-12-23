@@ -66,12 +66,16 @@ baize new --resource mysql:accounts --resource redis:accounts --service http use
 # 一个进程提供 HTTP 服务和定时任务，两个库在同一个 MySQL 资源步骤中登记
 baize new --resource mysql:orders --resource mysql:archive --service http --service cron shop
 
+# 为 HTTP 服务添加独立的本机诊断端口
+baize new --service http --service pprof api-service
+
 # 独立 NATS 消费进程
 baize new --resource nats:events --service nats-consumer:events event-worker
 ```
 
 - `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、SQLite、HTTP 下游客户端、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
-- `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
+- `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`pprof`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
+- `--service pprof` 可单独使用，也可与其他服务组合。每个项目只能指定一次，不接受实例名。脚手架在 `bootstrap/service.go` 中装配 `pprofboot.Service()`，并复制 `conf.example/pprof.yaml`。诊断端点由组件直接提供，无需生成 `internal/pprof/` 目录或注册业务路由。默认监听地址和采集开关见[运行时诊断](#运行时诊断)。
 - 选择 `http` 或 `realtime:<实例>` 时，脚手架按 Qilin 的 `baize-openresty-stack` 示例布局生成 `deploy/openresty/`。站点文件 `conf.d/10-<项目名>.conf` 默认使用 `<项目名>.example.invalid`。部署前替换为实际域名并加入 Lego 清单，将站点、`upstream.conf`、`location.conf` 和 `healthcheck.lua` 按原相对路径合入网关的 `config/openresty/`，再将项目名加入 `lua/lib/baize_projects.lua`。接入与旧项目迁移见[OpenResty 反向代理与主动健康检查](build/service/openresty/README.md)。
 - 选择 MySQL、PostgreSQL、ClickHouse 或 SQLite 时，脚手架生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个实例的会话入口都带数据库类型前缀。MySQL 和 PostgreSQL 通过 `*gormx.Sessions` 区分主从，例如 `repository.MySQLOrdersSessions().MasterDB(ctx)`。ClickHouse 和 SQLite 通过 `*gormx.SingleDBSessions` 统一读写，例如 `repository.ClickHouseEventsSessions().DB(ctx)` 和 `repository.SQLiteDefaultSessions().DB(ctx)`。
 - 选择 `--service http` 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
@@ -238,7 +242,9 @@ ClickHouse 通过 `clickhouseboot.Instances("analytics")` 声明命名实例，�
 
 ### 运行时诊断
 
-脚手架不会自动加入诊断服务。需要时导入 `github.com/bpcoder16/baize/bootstrap/pprofboot`，在 `Plan.Services` 中声明一次 `pprofboot.Service()`，并将 [pprof.yaml](conf.example/pprof.yaml) 复制到入口配置同目录。`addr` 默认 `127.0.0.1:6060`，只接受回环 IP 和非零端口。同机各进程须分配不同端口，监听失败会触发统一停机。诊断端口不提供健康探针，样本可能包含内部堆栈，请勿经业务网关转发。
+新建项目时显式选择 `--service pprof` 即可接入诊断服务，例如 `baize new --service pprof diagnostics`。已有项目可导入 `github.com/bpcoder16/baize/bootstrap/pprofboot`，在 `Plan.Services` 中声明一次 `pprofboot.Service()`，并将 [pprof.yaml](conf.example/pprof.yaml) 复制到入口配置同目录。
+
+`addr` 默认 `127.0.0.1:6060`，只接受回环 IP 和非零端口。同机各进程须分配不同端口，监听失败会触发统一停机。诊断端口不提供健康探针，样本可能包含内部堆栈，请勿经业务网关转发。
 
 `pprof.yaml` 默认开放 `cpu`、`heap`、`allocs`、`goroutine` 和 `trace`。采集前已取消的请求会跳过。CPU 采样和执行跟踪按请求启动，取消请求会提前结束计时。关闭端点不会改变 Go 的堆采样率。
 

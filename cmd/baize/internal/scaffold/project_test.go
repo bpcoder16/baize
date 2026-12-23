@@ -35,7 +35,7 @@ func TestProject(t *testing.T) {
 			absent: []string{
 				"internal/cron", "internal/infra", "internal/nats", "internal/http",
 				"internal/model", "internal/realtime", "internal/repository",
-				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml",
+				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml", "conf.example/pprof.yaml",
 			},
 		},
 		{
@@ -132,6 +132,27 @@ func services() []baize.Service {
 				"README.md":                        "在 `internal/cron/handler/` 实现任务处理函数，在 `internal/cron/router/registry.go` 登记",
 			},
 			absent: []string{"internal/cron/registry.go"},
+		},
+		{
+			name:     "pprof only",
+			services: []string{"pprof"},
+			files: map[string]string{
+				"bootstrap/service.go": `package bootstrap
+
+import (
+	baize "github.com/bpcoder16/baize/bootstrap"
+	"github.com/bpcoder16/baize/bootstrap/pprofboot"
+)
+
+func services() []baize.Service {
+	return []baize.Service{
+		pprofboot.Service(),
+	}
+}`,
+				"conf.example/pprof.yaml": `addr: "127.0.0.1:6060"`,
+				"README.md":               "conf/pprof.yaml",
+			},
+			absent: []string{"internal/pprof", "internal/http", "openapi", "deploy/openresty", "conf.example/gin.yaml", "conf.example/http.yaml"},
 		},
 		{
 			name:      "mysql only",
@@ -375,7 +396,7 @@ func DefaultDB(ctx context.Context) *gorm.DB {
 		},
 		{
 			name: "user", resources: []string{"mysql:accounts", "redis:accounts", "mysql:archive"},
-			services: []string{"http", "cron"},
+			services: []string{"http", "pprof", "cron"},
 			files: map[string]string{
 				"bootstrap/resource.go": `mysqlboot.Instances(
 			mysql.AccountsResourceName,
@@ -392,6 +413,7 @@ func DefaultDB(ctx context.Context) *gorm.DB {
 	baize "github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/baize/bootstrap/cronboot"
 	"github.com/bpcoder16/baize/bootstrap/httpboot"
+	"github.com/bpcoder16/baize/bootstrap/pprofboot"
 	"github.com/bpcoder16/pixiu/infra/ginx"
 )
 
@@ -400,6 +422,7 @@ func services() []baize.Service {
 		httpboot.Gin(router.Register,
 			ginx.OpenAPIModule{Name: "v1", Title: "V1"},
 		),
+		pprofboot.Service(),
 		cronboot.Service(cronrouter.Registry),
 	}
 }`,
@@ -486,11 +509,13 @@ func services() []baize.Service {
 			},
 		},
 		{
-			name:      "worker",
+			name:      "worker with pprof",
 			resources: []string{"nats"},
-			services:  []string{"nats-consumer:default"},
+			services:  []string{"pprof", "nats-consumer:default"},
 			files: map[string]string{
-				"bootstrap/service.go":                    `ConsumerService(nats.DefaultResourceName, natsrouter.JetStream, natsrouter.Core)`,
+				"bootstrap/service.go": `pprofboot.Service(),
+		natsboot.ConsumerService(nats.DefaultResourceName, natsrouter.JetStream, natsrouter.Core),`,
+				"conf.example/pprof.yaml":                 `addr: "127.0.0.1:6060"`,
 				"conf.example/nats-register.default.yaml": "",
 				"internal/nats/router/registry.go":        "package router",
 				"internal/nats/consumer/.gitkeep":         "",
@@ -498,7 +523,7 @@ func services() []baize.Service {
 				"internal/infra/nats/client.go":           `const DefaultResourceName = "default"`,
 				"README.md":                               "internal/nats/router/registry.go",
 			},
-			absent: []string{"internal/http", "internal/consumer", "openapi", "conf.example/gin.yaml"},
+			absent: []string{"internal/pprof", "internal/http", "internal/consumer", "openapi", "conf.example/gin.yaml"},
 		},
 		{
 			name:      "nats multiple instances",
@@ -641,6 +666,51 @@ func services() []baize.Service {
 	}
 }
 
+func TestPprofREADME(t *testing.T) {
+	const noServices = "apprun.ErrNoServices"
+	const noHealth = "会因缺少健康探针而失败"
+	for _, tc := range []struct {
+		services []string
+		want     string
+	}{
+		{[]string{"pprof"}, noServices},
+		{[]string{"http", "pprof"}, noHealth},
+		{[]string{"pprof", "realtime:app"}, noHealth},
+		{[]string{"http", "cron", "pprof"}, noHealth},
+		{[]string{"pprof", "cron"}, ""},
+		{[]string{"pprof", "nats-consumer:events"}, ""},
+		{[]string{"http"}, ""},
+		{[]string{"cron"}, ""},
+	} {
+		t.Run(strings.Join(tc.services, "+"), func(t *testing.T) {
+			p, err := newProject(Options{Name: "shop", Resources: []string{"nats:events"}, Services: tc.services})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := p.render(dir, "../../../..", "v1.0.0"); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "README.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := string(data)
+			if strings.Contains(doc, "conf/pprof.yaml") != slices.Contains(tc.services, "pprof") {
+				t.Error("README.md 中的 pprof 配置说明与服务清单不符")
+			}
+			for _, notice := range []string{noServices, noHealth} {
+				if strings.Contains(doc, notice) != (tc.want == notice) {
+					t.Errorf("README.md 中的部署提示 %q 与服务清单不符", notice)
+				}
+			}
+			if tc.want == noHealth && !strings.Contains(doc, "直接运行 `./bin/shop`") {
+				t.Error("README.md 缺少直接启动当前项目的命令")
+			}
+		})
+	}
+}
+
 func TestOpenRestyHealthcheck(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -651,7 +721,7 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 		{"background", []string{"cron", "nats-consumer:events"}, nil},
 		{"http", []string{"http"}, []string{`check("order_service_http", "order-service", 200)`}},
 		{"realtime", []string{"realtime:app"}, []string{`check("order_service_ws_app", "order-service", 204)`}},
-		{"mixed", []string{"realtime:foo-bar", "http", "cron", "realtime:foo_bar"}, []string{
+		{"mixed", []string{"realtime:foo-bar", "http", "pprof", "cron", "realtime:foo_bar"}, []string{
 			`check("order_service_http", "order-service", 200)`,
 			`check("order_service_ws_foo-bar", "order-service", 204)`,
 			`check("order_service_ws_foo_bar", "order-service", 204)`,
@@ -844,6 +914,7 @@ func TestInvalidSelection(t *testing.T) {
 		{Name: "all"}, {Name: "std"}, {Name: "cmd"},
 		{Name: "app", Resources: []string{"unknown"}}, {Name: "app", Resources: []string{"mysql:a/b"}},
 		{Name: "app", Resources: []string{"redis", "redis:default"}}, {Name: "app", Services: []string{"cron:a"}},
+		{Name: "app", Services: []string{"pprof:default"}}, {Name: "app", Services: []string{"pprof", "pprof"}},
 		{Name: "app", Resources: []string{"elasticsearch-v7", "elasticsearch-v7:DEFAULT"}},
 		{Name: "app", Services: []string{"http", "http"}}, {Name: "app", Services: []string{"nats-consumer:orders"}, Resources: []string{"nats:other"}},
 	} {

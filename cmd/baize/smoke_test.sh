@@ -35,6 +35,7 @@ go mod edit -require="$module@$version"
 go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 [[ "$(./baize version)" == "baize $version" ]]
 ./baize new --help 2>&1 | grep -w httpcall >/dev/null
+./baize new --help 2>&1 | grep -w pprof >/dev/null
 ./baize new --resource httpcall --resource httpcall:orders smoke-httpcall
 (
     cd smoke-httpcall
@@ -87,11 +88,12 @@ EOF
     --resource clickhouse --resource clickhouse:events --resource httpcall:orders \
     --resource elasticsearch-v7 --resource elasticsearch-v8 --resource elasticsearch-v9 \
     --resource aliyunossx --resource aliyunstsx --resource aliyunesx \
-    --service http --service cron --service nats-consumer:events --service realtime:con smoke-shop
+    --service http --service cron --service pprof --service nats-consumer:events --service realtime:con smoke-shop
 
 cd smoke-shop
 go build ./...
 make package GOOS=linux GOARCH=amd64
+cmp "$source_dir/conf.example/pprof.yaml" output/conf.example/pprof.yaml
 binary=output/bin/smoke-shop
 [[ -x "$binary" && "$(cat output/bin/.binary-name)" == smoke-shop ]]
 info=$(go version -m "$binary")
