@@ -74,6 +74,6 @@ make package-test
 按[网关接入说明](deploy.example/openresty/README.md)配置 `baize-openresty-stack`。在部署侧将站点 `conf.d/10-[[.Name]].conf` 中的 `[[.Name]].example.invalid` 替换为实际域名并加入 Lego 清单，按集群拓扑配置上游节点。将站点文件连同 `conf.d/baize/[[.Name]]/` 和 `lua/lib/[[.Name]]/` 按原相对路径合入网关的 `config/openresty/`，在 `lua/lib/baize_projects.lua` 中登记一次 `"[[.Name]]"`。网关容器内的项目日志为 `/var/log/openresty/[[.Name]].access.log` 和 `/var/log/openresty/[[.Name]].error.log`。
 [[end -]]
 [[if index .Features "prometheus"]]
-目标模板 `deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/[[.Name]].prod.yaml` 默认使用 `targets: []`。按[监控接入说明](deploy.example/monitoring/README.md)在部署侧填写监控端可达的内网地址，预检并发布对应环境的 `[[.Name]].<环境>.yaml`。
+目标模板 `deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/[[.Name]].prod.yaml` 默认使用 `targets: []`。按[监控接入说明](deploy.example/monitoring/README.md)在部署侧填写监控端可达的内网地址，原子替换对应环境的 `[[.Name]].<环境>.yaml`，再到 Prometheus Targets 核对实例。
 [[end -]]
 [[end -]]

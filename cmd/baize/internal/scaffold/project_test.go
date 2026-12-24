@@ -790,8 +790,9 @@ func TestMonitoringTargets(t *testing.T) {
 			"`baize-monitoring-nats`",
 			"`node`",
 			"`instance`",
-			"python3 ./check-baize-targets.py --candidate",
+			"example/baize/README.md",
 			`up{job="baize",service="order-service",env="prod"}`,
+			`count by (instance) (up{job="baize"}) > 1`,
 		} {
 			if !strings.Contains(string(guide), want) {
 				t.Errorf("%s 的监控接入说明缺少 %q", name, want)

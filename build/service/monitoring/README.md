@@ -54,7 +54,6 @@ deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/order-service
 ### 按节点命名（可选）
 
 Qilin 的两个 Baize 监控包都支持可选的 `node` 标签。同一清单中，命名和未命名的节点可以共存。
-如果旧版预检脚本拒绝 `node`，请升级监控包或先省略该标签。
 
 为每个 API 节点指定名称时，用以下两组替换上面的 API 组，避免重复登记。
 `node` 只填稳定的节点名，IP 和端口由 `instance` 提供。节点的职责仍由 `role` 表示。
@@ -74,29 +73,26 @@ Qilin 的两个 Baize 监控包都支持可选的 `node` 标签。同一清单�
     node: "order-service-02"
 ```
 
-## 3. 在监控端预检并发布
+## 3. 在监控端原子发布清单
 
 Qilin 的 `baize-monitoring` 用于监控 Baize 项目，`baize-monitoring-nats` 还可监控外部 NATS。
 两个包的 `baize` 任务都通过 `file_sd_configs` 读取 `/etc/prometheus/scrape.d/targets/baize/*.yaml`，
 每 30 秒抓取一次 HTTP `/metrics`。
 
-核对待发布清单各组的 `service`、`env` 和实际地址。在解压后的 **Qilin 监控部署包根目录**
-执行只读预检，需 Python 3.9+ 和 PyYAML。将示例路径换成待发布文件的实际路径。
-
-```sh
-python3 ./check-baize-targets.py --candidate /path/to/order-service.prod.yaml
-```
-
-`--candidate` 要求至少一个目标，模拟替换同名文件，并与其他项目和环境的清单一起检查地址重复。
-通过后，按监控包内 `example/baize/README.md` 的步骤备份并串行发布。在
-`config/prometheus/scrape.d/targets/baize/` 下创建临时子目录，写完文件后再将它原子移到上一级目录，保留原文件名。
-请勿同步整个目录。只更新目标清单无需重启 Prometheus。
+核对文件名、`service`、`env`、`role` 和实际地址，确保每个进程在所有清单中只登记一次。
+按监控包内 `example/baize/README.md` 的步骤备份和发布。在部署包的
+`config/prometheus/scrape.d/targets/baize/` 下创建临时子目录，写完文件后再原子移到上一级目录。
+只替换对应项目和环境的清单，无需重启 Prometheus。
 
 ## 4. 验证与下线
 
 在 Prometheus 的 Targets 页面核对实例数量、地址和标签。查询
 `up{job="baize",service="order-service",env="prod"}`，每个实例应返回 `1`。
 返回 `0` 时查看抓取错误，查不到实例时核对文件路径、读取权限和标签。至少成功抓取两次后再查看速率。
-扩缩容或节点迁移时，更新部署侧清单，按第 3 节重新预检并发布，无需重新构建业务程序。
+
+用 `count by (instance) (up{job="baize"}) > 1` 排查跨项目、跨环境重复出现的地址。
+该查询只能识别 `instance` 相同的多条时序，仍需核对同一进程是否使用不同地址登记。
+
+扩缩容或节点迁移时，更新部署侧清单，按第 3 节重新发布，无需重新构建业务程序。
 停用整个项目时，在监控端移除该项目对应环境的文件。
 删除业务仓库中的文件不会自动影响监控端。

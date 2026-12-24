@@ -342,7 +342,7 @@ sum by (env, service) (rate(baize_http_server_errors_total{job="baize"}[5m]))
 
 脚手架生成 `deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/<项目名>.prod.yaml`，默认 `targets: []`。首次接入时将模板复制到部署侧，按环境维护 `<项目名>.<环境>.yaml`。扩缩容时直接更新对应集群的清单，无需重新构建业务程序。
 
-Qilin 的 `baize-monitoring` 和 `baize-monitoring-nats` 均提供统一的 `baize` 抓取任务。跨主机或容器抓取时，改用监控端可达的内网地址并限制访问来源。按[监控接入说明](build/service/monitoring/README.md)在部署侧填写实际目标，预检并发布对应项目和环境的单份清单。
+Qilin 的 `baize-monitoring` 和 `baize-monitoring-nats` 均提供统一的 `baize` 抓取任务。跨主机或容器抓取时，改用监控端可达的内网地址并限制访问来源。按[监控接入说明](build/service/monitoring/README.md)在部署侧填写实际目标，原子替换对应项目和环境的清单，再到 Prometheus Targets 核对实例。
 
 ### HTTP 下游客户端
 
