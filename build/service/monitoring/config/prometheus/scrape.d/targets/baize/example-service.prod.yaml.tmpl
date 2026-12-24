@@ -14,7 +14,7 @@
 #     role: "api"
 
 # 示例二（独立命名）。每个节点单独一组，node 只写稳定名称，地址仍由 instance 提供。
-# node 为可选标签。当前 Qilin 预检暂不接受该标签，请省略两行 node 或使用示例一。
+# node 为可选标签，两个 Qilin 监控包都支持。同一清单中的其他组可以省略 node。
 # - targets: ["10.0.0.11:18881"]
 #   labels:
 #     env: "prod"

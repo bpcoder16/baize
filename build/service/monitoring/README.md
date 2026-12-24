@@ -53,8 +53,8 @@ deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/order-service
 
 ### 按节点命名（可选）
 
-**当前 Qilin 预检只接受 `env`、`service`、`role` 三个标签。** 在监控端支持 `node` 前，
-请使用上面的分组方式，或省略下面的 `node` 行。
+Qilin 的两个 Baize 监控包都支持可选的 `node` 标签。同一清单中，命名和未命名的节点可以共存。
+如果旧版预检脚本拒绝 `node`，请升级监控包或先省略该标签。
 
 为每个 API 节点指定名称时，用以下两组替换上面的 API 组，避免重复登记。
 `node` 只填稳定的节点名，IP 和端口由 `instance` 提供。节点的职责仍由 `role` 表示。
