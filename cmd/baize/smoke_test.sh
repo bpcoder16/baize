@@ -36,6 +36,7 @@ go build -mod=mod -o "$work/baize" "$module/cmd/baize"
 [[ "$(./baize version)" == "baize $version" ]]
 ./baize new --help 2>&1 | grep -w httpcall >/dev/null
 ./baize new --help 2>&1 | grep -w pprof >/dev/null
+./baize new --help 2>&1 | grep -w prometheus >/dev/null
 ./baize new --resource httpcall --resource httpcall:orders smoke-httpcall
 (
     cd smoke-httpcall
@@ -88,12 +89,17 @@ EOF
     --resource clickhouse --resource clickhouse:events --resource httpcall:orders \
     --resource elasticsearch-v7 --resource elasticsearch-v8 --resource elasticsearch-v9 \
     --resource aliyunossx --resource aliyunstsx --resource aliyunesx \
-    --service http --service cron --service pprof --service nats-consumer:events --service realtime:con smoke-shop
+    --service http --service cron --service pprof --service prometheus \
+    --service nats-consumer:events --service realtime:con smoke-shop
 
 cd smoke-shop
 go build ./...
 make package GOOS=linux GOARCH=amd64
 cmp "$source_dir/conf.example/pprof.yaml" output/conf.example/pprof.yaml
+cmp "$source_dir/conf.example/prometheus.yaml" output/conf.example/prometheus.yaml
+target=deploy/monitoring/config/prometheus/scrape.d/targets/baize/smoke-shop.prod.yaml
+grep -Fxq '    service: "smoke-shop"' "$target"
+cmp "$target" "output/$target"
 binary=output/bin/smoke-shop
 [[ -x "$binary" && "$(cat output/bin/.binary-name)" == smoke-shop ]]
 info=$(go version -m "$binary")

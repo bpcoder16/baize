@@ -11,6 +11,21 @@ import (
 	"github.com/bpcoder16/baize/service/realtime"
 )
 
+func TestExampleHealthAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		service bootstrap.Service
+		want    string
+	}{
+		{httpboot.Gin(nil), "127.0.0.1:8880"},
+		{realtimeboot.Service("app", nil), "127.0.0.1:8881"},
+	} {
+		addr, err := tc.service.HealthAddr("../conf.example")
+		if err != nil || addr != tc.want {
+			t.Errorf("%s 示例监听地址 = %q, %v，期望 %q", tc.service.Name, addr, err, tc.want)
+		}
+	}
+}
+
 func TestHealthTargetsCLI(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -29,8 +44,8 @@ func TestHealthTargetsCLI(t *testing.T) {
 	}}
 	write("gin.yaml", "requireLogID: true\n")
 	write("http.yaml", "{}\n")
-	write("realtime.app.yaml", "addr: '[::]:8889'\npath: /app\n")
-	write("realtime.chat.yaml", "addr: '10.0.0.5:8890'\npath: /chat\n")
+	write("realtime.app.yaml", "addr: '[::]:8881'\npath: /app\n")
+	write("realtime.chat.yaml", "addr: '10.0.0.5:8882'\npath: /chat\n")
 	write("realtime.stale.yaml", "invalid: true\n")
 	write("app.yaml", "disabledServices: ['realtime:off']\n")
 	args, stdout := os.Args, os.Stdout
@@ -53,10 +68,10 @@ func TestHealthTargetsCLI(t *testing.T) {
 			t.Fatalf("exit=%d output=%q read=%v, want %d %q", got, b, err, code, want)
 		}
 	}
-	check(0, "http\thttp://127.0.0.1:8888/health\nrealtime:app\thttp://[::1]:8889/health\nrealtime:chat\thttp://10.0.0.5:8890/health\n")
-	write("realtime.chat.yaml", "addr: '127.0.0.1:8888'\npath: /chat\n")
+	check(0, "http\thttp://127.0.0.1:8880/health\nrealtime:app\thttp://[::1]:8881/health\nrealtime:chat\thttp://10.0.0.5:8882/health\n")
+	write("realtime.chat.yaml", "addr: '127.0.0.1:8880'\npath: /chat\n")
 	check(1, "")
-	write("realtime.chat.yaml", "addr: ':8890'\npath: /chat\ndrainProbes: true\n")
+	write("realtime.chat.yaml", "addr: ':8882'\npath: /chat\ndrainProbes: true\n")
 	check(1, "")
 	write("app.yaml", "disabledServices: [realtime]\n")
 	write("http.yaml", "addr: '0.0.0.0:9000'\n")

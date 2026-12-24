@@ -51,7 +51,7 @@ check("order_service_ws_app", "order-service", 204)
   项目名前缀中的连字符转为下划线，`_ws_` 后保留实例原名。Host 默认取项目名，有域名校验时改为实际允许的值。
 - 脚本携带 `PIXIU-Log-Id: gateway-probe`，以兼容 Gin 的 `requireLogID`。Realtime 使用普通 HTTP 探测，无需发起 WebSocket 握手。
 - 以各环境的 `conf/app.yaml` 中的 `disabledServices`、`conf/http.yaml` 和 `conf/realtime.<实例名>.yaml` 为准。增删、禁用服务或调整端口、路径后，同步更新探测清单和代理配置。
-- 默认监听回环地址。跨机器部署时，将应用的 `addr` 改为网关可达的内网监听地址，用防火墙限制来源。示例使用两台节点，HTTP 端口为 8888，Realtime 端口为 8889，升级路径为 `/ws/app`。多个 Realtime 实例按声明顺序从 8889 递增，每个实例占用独立的端口和 `/ws/<实例名>` 路径。
+- 默认监听回环地址。跨机器部署时，将应用的 `addr` 改为网关可达的内网监听地址，用防火墙限制来源。示例使用两台节点，HTTP 端口为 8880，Realtime 端口为 8881，升级路径为 `/ws/app`。多个 Realtime 实例按声明顺序从 8881 递增，跳过 pprof 和 Prometheus 的保留端口 18880、18881，每个实例占用独立的端口和 `/ws/<实例名>` 路径。
 
 ### 选择主节点和备用节点
 
@@ -71,9 +71,9 @@ HTTP 和每个 Realtime 实例各有一个独立的 `upstream` 组。每组通�
 ```nginx
 upstream order_service_http {
     zone order_service_http 512k;
-    server 10.0.0.11:8888 weight=1 max_fails=0;
-    server 10.0.0.12:8888 weight=1 max_fails=0;
-    server 10.0.0.13:8888 backup max_fails=0;
+    server 10.0.0.11:8880 weight=1 max_fails=0;
+    server 10.0.0.12:8880 weight=1 max_fails=0;
+    server 10.0.0.13:8880 backup max_fails=0;
     keepalive 64;
 }
 ```
@@ -84,7 +84,7 @@ Realtime 各组独立切换，使用各实例的监听端口。Lua 会主动探�
 
 ```sh
 for ip in 10.0.0.11 10.0.0.12; do
-    for port in 8888 8889; do
+    for port in 8880 8881; do
         docker compose exec -T openresty curl --noproxy '*' --max-time 2 -sS -o /dev/null -w "$ip:$port %{http_code}\n" \
             -H 'Host: order-service' -H 'PIXIU-Log-Id: gateway-probe' "http://$ip:$port/ready"
     done
@@ -163,13 +163,13 @@ access_log /var/log/openresty/order-service.access.log baize_access_json;
 默认 JSON 格式如下，实际写入时每条记录占一行。
 
 ```json
-{"time":"2026-12-10T11:30:00+08:00","msec":1796873400.123,"hostname":"gateway-01","request_id":"a8f37d21","log_id":"a8f37d21","remote_addr":"192.0.2.10","host":"order.example.invalid","scheme":"https","method":"GET","uri":"/v1/orders","protocol":"HTTP/1.1","status":200,"request_completion":"OK","request_length":180,"body_bytes_sent":512,"request_time":0.035,"upstream":"order_service_http","upstream_addr":"10.0.0.11:8888","upstream_status":"200","upstream_connect_time":"0.001","upstream_header_time":"0.032","upstream_response_time":"0.033"}
+{"time":"2026-12-10T11:30:00+08:00","msec":1796873400.123,"hostname":"gateway-01","request_id":"a8f37d21","log_id":"a8f37d21","remote_addr":"192.0.2.10","host":"order.example.invalid","scheme":"https","method":"GET","uri":"/v1/orders","protocol":"HTTP/1.1","status":200,"request_completion":"OK","request_length":180,"body_bytes_sent":512,"request_time":0.035,"upstream":"order_service_http","upstream_addr":"10.0.0.11:8880","upstream_status":"200","upstream_connect_time":"0.001","upstream_header_time":"0.032","upstream_response_time":"0.033"}
 ```
 
 普通文本中的方括号依次表示请求总字节数和响应正文字节数。
 
 ```text
-2026-12-10T11:30:00+08:00 - 0.035 - 200 - order.example.invalid - GET /v1/orders HTTP/1.1 - [180/512] - order_service_http - 10.0.0.11:8888 - 200 - 0.001 - 0.032 - 0.033 - 192.0.2.10 - request_id=a8f37d21 - log_id=a8f37d21 - msec=1796873400.123 - hostname=gateway-01 - scheme=https - request_completion=OK
+2026-12-10T11:30:00+08:00 - 0.035 - 200 - order.example.invalid - GET /v1/orders HTTP/1.1 - [180/512] - order_service_http - 10.0.0.11:8880 - 200 - 0.001 - 0.032 - 0.033 - 192.0.2.10 - request_id=a8f37d21 - log_id=a8f37d21 - msec=1796873400.123 - hostname=gateway-01 - scheme=https - request_completion=OK
 ```
 
 #### JSON 字段说明

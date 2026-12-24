@@ -1,12 +1,17 @@
 package scaffold
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestProject(t *testing.T) {
@@ -36,6 +41,7 @@ func TestProject(t *testing.T) {
 				"internal/cron", "internal/infra", "internal/nats", "internal/http",
 				"internal/model", "internal/realtime", "internal/repository",
 				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml", "conf.example/pprof.yaml",
+				"conf.example/prometheus.yaml", "deploy/monitoring",
 			},
 		},
 		{
@@ -65,7 +71,7 @@ func services() []baize.Service {
 				"deploy/openresty/conf.d/baize/shop/location.conf": "error_log /var/log/openresty/shop.error.log warn;",
 				"Makefile":                         "OPENAPI_MODULES ?= v1",
 				"conf.example/gin.yaml":            "",
-				"conf.example/http.yaml":           "",
+				"conf.example/http.yaml":           `addr: "127.0.0.1:8880"`,
 				"internal/model/request/.gitkeep":  "",
 				"internal/model/response/.gitkeep": "",
 				"internal/http/errorcode/error.go": "package errorcode",
@@ -74,7 +80,10 @@ func services() []baize.Service {
 		returnErrJson(ctx, errorcode.ErrParams, err.Error())
 	}`,
 			},
-			absent: []string{"errorcode", "internal/model/entity", "internal/repository", "internal/infra/httpcall", "conf.example/httpcall.default.yaml"},
+			absent: []string{
+				"errorcode", "internal/model/entity", "internal/repository", "internal/infra/httpcall", "conf.example/httpcall.default.yaml",
+				"conf.example/prometheus.yaml", "deploy/monitoring",
+			},
 		},
 		{
 			name:      "httpcall default without service",
@@ -149,10 +158,33 @@ func services() []baize.Service {
 		pprofboot.Service(),
 	}
 }`,
-				"conf.example/pprof.yaml": `addr: "127.0.0.1:6060"`,
+				"conf.example/pprof.yaml": `addr: "127.0.0.1:18880"`,
 				"README.md":               "conf/pprof.yaml",
 			},
 			absent: []string{"internal/pprof", "internal/http", "openapi", "deploy/openresty", "conf.example/gin.yaml", "conf.example/http.yaml"},
+		},
+		{
+			name:     "prometheus only",
+			services: []string{"prometheus"},
+			files: map[string]string{
+				"bootstrap/service.go": `package bootstrap
+
+import (
+	baize "github.com/bpcoder16/baize/bootstrap"
+	"github.com/bpcoder16/baize/bootstrap/prometheusboot"
+)
+
+func services() []baize.Service {
+	return []baize.Service{
+		prometheusboot.Service(),
+	}
+}`,
+				"conf.example/prometheus.yaml": `addr: "127.0.0.1:18881"`,
+				"README.md":                    "http://127.0.0.1:18881/metrics",
+				"deploy/monitoring/README.md":  "file_sd_configs",
+				"deploy/monitoring/config/prometheus/scrape.d/targets/baize/shop.prod.yaml": "- targets: []",
+			},
+			absent: []string{"internal/prometheus", "internal/http", "openapi", "deploy/openresty", "conf.example/http.yaml", "conf.example/pprof.yaml"},
 		},
 		{
 			name:      "mysql only",
@@ -396,7 +428,7 @@ func DefaultDB(ctx context.Context) *gorm.DB {
 		},
 		{
 			name: "user", resources: []string{"mysql:accounts", "redis:accounts", "mysql:archive"},
-			services: []string{"http", "pprof", "cron"},
+			services: []string{"http", "pprof", "prometheus", "cron"},
 			files: map[string]string{
 				"bootstrap/resource.go": `mysqlboot.Instances(
 			mysql.AccountsResourceName,
@@ -414,6 +446,7 @@ func DefaultDB(ctx context.Context) *gorm.DB {
 	"github.com/bpcoder16/baize/bootstrap/cronboot"
 	"github.com/bpcoder16/baize/bootstrap/httpboot"
 	"github.com/bpcoder16/baize/bootstrap/pprofboot"
+	"github.com/bpcoder16/baize/bootstrap/prometheusboot"
 	"github.com/bpcoder16/pixiu/infra/ginx"
 )
 
@@ -423,6 +456,7 @@ func services() []baize.Service {
 			ginx.OpenAPIModule{Name: "v1", Title: "V1"},
 		),
 		pprofboot.Service(),
+		prometheusboot.Service(),
 		cronboot.Service(cronrouter.Registry),
 	}
 }`,
@@ -515,7 +549,7 @@ func services() []baize.Service {
 			files: map[string]string{
 				"bootstrap/service.go": `pprofboot.Service(),
 		natsboot.ConsumerService(nats.DefaultResourceName, natsrouter.JetStream, natsrouter.Core),`,
-				"conf.example/pprof.yaml":                 `addr: "127.0.0.1:6060"`,
+				"conf.example/pprof.yaml":                 `addr: "127.0.0.1:18880"`,
 				"conf.example/nats-register.default.yaml": "",
 				"internal/nats/router/registry.go":        "package router",
 				"internal/nats/consumer/.gitkeep":         "",
@@ -546,7 +580,7 @@ func services() []baize.Service {
 		{
 			name: "realtime", services: []string{"realtime:app", "realtime:admin"},
 			files: map[string]string{
-				"conf.example/realtime.admin.yaml": "127.0.0.1:8890", "conf.example/realtime.app.yaml": "127.0.0.1:8889",
+				"conf.example/realtime.admin.yaml": "127.0.0.1:8882", "conf.example/realtime.app.yaml": "127.0.0.1:8881",
 				"bootstrap/service.go": `realtimeboot.Service(realtimeinfra.AppName, realtime.NewAppServer),
 		realtimeboot.Service(realtimeinfra.AdminName, realtime.NewAdminServer),`,
 				"internal/infra/realtime/server.go": `func AppServer() (*realtime.Server, bool) {
@@ -568,6 +602,7 @@ func services() []baize.Service {
 				"bootstrap/service.go": `realtimeboot.Service(realtimeinfra.ApiReadName, realtime.NewApiReadServer),
 		realtimeboot.Service(realtimeinfra.ApiRead2Name, realtime.NewApiRead2Server),`,
 				"conf.example/realtime.api_read.yaml":    "/ws/api_read",
+				"conf.example/realtime.tenant_test.yaml": "127.0.0.1:8883",
 				"internal/realtime/server.go":            "Authenticate: func(ctx context.Context, request *http.Request, clientIP string)",
 				"internal/realtime/router/apiread.go":    "func ApiReadRegisterHandlers",
 				"internal/realtime/router/apiread2.go":   "func ApiRead2RegisterHandlers",
@@ -666,7 +701,70 @@ func services() []baize.Service {
 	}
 }
 
-func TestPprofREADME(t *testing.T) {
+func TestRealtimePortBoundaries(t *testing.T) {
+	for index, want := range map[int]int{0: 8881, 1: 8882, 9998: 18879, 9999: 18882, 10000: 18883} {
+		if got := realtimePort(index); got != want {
+			t.Errorf("realtimePort(%d) = %d, want %d", index, got, want)
+		}
+	}
+}
+
+func TestMonitoringTargets(t *testing.T) {
+	const targets = "deploy/monitoring/config/prometheus/scrape.d/targets/baize"
+	shared := t.TempDir()
+	// 文件发现目录由多个项目共用，保留原名以区分连字符和下划线。
+	for _, name := range []string{"Order_Service-api", "Order-Service-api"} {
+		p, err := newProject(Options{Name: name, Services: []string{"prometheus", "http"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := p.render(dir, "../../../..", "v1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		src := filepath.Join(dir, targets)
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := name + ".prod.yaml"
+		if len(entries) != 1 || entries[0].Name() != file {
+			t.Fatalf("%s 应只生成 %s，得到 %v", name, file, entries)
+		}
+		if err := os.CopyFS(shared, os.DirFS(src)); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(shared, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var groups []struct {
+			Targets []string
+			Labels  map[string]string
+		}
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&groups); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		want := map[string]string{"env": "prod", "service": name, "role": "default"}
+		if len(groups) != 1 || groups[0].Targets == nil || len(groups[0].Targets) != 0 || !maps.Equal(groups[0].Labels, want) {
+			t.Errorf("%s 应仅包含一组空目标和标签 %v，得到\n%s", file, want, data)
+		}
+		if err := dec.Decode(&groups); err != io.EOF {
+			t.Errorf("%s 只允许一个 YAML 文档，读取下一份得到 %v", file, err)
+		}
+		if !bytes.Contains(data, []byte("10.0.0.11:18881")) {
+			t.Errorf("%s 缺少抓取地址示例", file)
+		}
+		doc, err := os.ReadFile(filepath.Join(dir, "README.md"))
+		if err != nil || !strings.Contains(string(doc), targets+"/"+file) || !strings.Contains(string(doc), "httpMetrics") {
+			t.Errorf("missing monitoring instructions for %s: %v", name, err)
+		}
+	}
+}
+
+func TestDiagnosticServicesREADME(t *testing.T) {
 	const noServices = "apprun.ErrNoServices"
 	const noHealth = "会因缺少健康探针而失败"
 	for _, tc := range []struct {
@@ -674,6 +772,10 @@ func TestPprofREADME(t *testing.T) {
 		want     string
 	}{
 		{[]string{"pprof"}, noServices},
+		{[]string{"prometheus"}, noServices},
+		{[]string{"prometheus", "pprof"}, ""},
+		{[]string{"prometheus", "http"}, noHealth},
+		{[]string{"realtime:app", "prometheus", "pprof"}, noHealth},
 		{[]string{"http", "pprof"}, noHealth},
 		{[]string{"pprof", "realtime:app"}, noHealth},
 		{[]string{"http", "cron", "pprof"}, noHealth},
@@ -699,6 +801,11 @@ func TestPprofREADME(t *testing.T) {
 			if strings.Contains(doc, "conf/pprof.yaml") != slices.Contains(tc.services, "pprof") {
 				t.Error("README.md 中的 pprof 配置说明与服务清单不符")
 			}
+			for _, path := range []string{"conf/prometheus.yaml", "deploy/monitoring/README.md"} {
+				if strings.Contains(doc, path) != slices.Contains(tc.services, "prometheus") {
+					t.Errorf("README.md 中的 %s 与服务清单不符", path)
+				}
+			}
 			for _, notice := range []string{noServices, noHealth} {
 				if strings.Contains(doc, notice) != (tc.want == notice) {
 					t.Errorf("README.md 中的部署提示 %q 与服务清单不符", notice)
@@ -721,7 +828,7 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 		{"background", []string{"cron", "nats-consumer:events"}, nil},
 		{"http", []string{"http"}, []string{`check("order_service_http", "order-service", 200)`}},
 		{"realtime", []string{"realtime:app"}, []string{`check("order_service_ws_app", "order-service", 204)`}},
-		{"mixed", []string{"realtime:foo-bar", "http", "pprof", "cron", "realtime:foo_bar"}, []string{
+		{"mixed", []string{"realtime:foo-bar", "http", "pprof", "prometheus", "cron", "realtime:foo_bar"}, []string{
 			`check("order_service_http", "order-service", 200)`,
 			`check("order_service_ws_foo-bar", "order-service", 204)`,
 			`check("order_service_ws_foo_bar", "order-service", 204)`,
@@ -835,9 +942,9 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 			if strings.Count(upstreams, "\nupstream ") != len(tc.checks) || strings.Count(locations, "\nlocation ") != len(tc.checks) {
 				t.Error("each probe needs one upstream and one location")
 			}
-			port := 8889
+			port := 8881
 			for _, service := range tc.services {
-				group, route, listen := "order_service_http", "/v1/", 8888
+				group, route, listen := "order_service_http", "/v1/", 8880
 				if name, ok := strings.CutPrefix(service, "realtime:"); ok {
 					group, route, listen = "order_service_ws_"+name, "= /ws/"+name, port
 					port++
@@ -915,6 +1022,7 @@ func TestInvalidSelection(t *testing.T) {
 		{Name: "app", Resources: []string{"unknown"}}, {Name: "app", Resources: []string{"mysql:a/b"}},
 		{Name: "app", Resources: []string{"redis", "redis:default"}}, {Name: "app", Services: []string{"cron:a"}},
 		{Name: "app", Services: []string{"pprof:default"}}, {Name: "app", Services: []string{"pprof", "pprof"}},
+		{Name: "app", Services: []string{"prometheus:default"}}, {Name: "app", Services: []string{"prometheus", "prometheus"}},
 		{Name: "app", Resources: []string{"elasticsearch-v7", "elasticsearch-v7:DEFAULT"}},
 		{Name: "app", Services: []string{"http", "http"}}, {Name: "app", Services: []string{"nats-consumer:orders"}, Resources: []string{"nats:other"}},
 	} {

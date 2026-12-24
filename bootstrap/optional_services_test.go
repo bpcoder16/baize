@@ -8,12 +8,18 @@ import (
 )
 
 func TestOptionalServiceDependencies(t *testing.T) {
-	for _, pkg := range []string{".", "./httpboot", "./cronboot", "./natsboot", "./realtimeboot", "./pprofboot"} {
+	for _, pkg := range []string{".", "./httpboot", "./cronboot", "./natsboot", "./realtimeboot", "./pprofboot", "./prometheusboot"} {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", pkg).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
 		deps := strings.Fields(string(out))
+		if slices.Contains(deps, "github.com/bpcoder16/pixiu/infra/prometheusx") != (pkg == "./prometheusboot") {
+			t.Errorf("%s 的 prometheusx 依赖与服务声明不符", pkg)
+		}
+		if slices.Contains(deps, "github.com/prometheus/client_golang/prometheus") != (pkg == "./prometheusboot") {
+			t.Errorf("%s 的 Prometheus 客户端依赖与服务声明不符", pkg)
+		}
 		if slices.Contains(deps, "github.com/bpcoder16/pixiu/infra/pprofx") != (pkg == "./pprofboot") {
 			t.Errorf("%s 的 pprofx 依赖与服务声明不符", pkg)
 		}

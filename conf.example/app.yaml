@@ -32,9 +32,9 @@ serviceShutdownTimeout: "30s"
 # 服务排空后，关闭所有已登记资源的总时限。省略或设为 0s 时使用 30s，负值无效。
 resourceCloseTimeout: "30s"
 
-# 支持的服务类型为 http、cron、nats-consumer、realtime、pprof。填类型禁用整组，填“类型:实例名”禁用单个实例。
+# 支持的服务类型为 http、cron、nats-consumer、realtime、pprof、prometheus。填类型禁用整组，填“类型:实例名”禁用单个实例。
 # 例如 ["nats-consumer:orders"] 仅禁用 orders 消费者。
-# 内置 HTTP、Cron 和 pprof 服务没有实例名，禁用时分别填写 http、cron、pprof。
-# http:default、cron:default、pprof:default 能通过校验，但不会禁用对应的内置服务。
+# 内置 HTTP、Cron、pprof 和 Prometheus 服务没有实例名，禁用时分别填写 http、cron、pprof、prometheus。
+# http:default、cron:default、pprof:default、prometheus:default 能通过校验，但不会禁用对应的内置服务。
 # 已禁用的服务跳过构造。
 disabledServices: []

@@ -53,7 +53,7 @@ func TestConfig(t *testing.T) {
 	}
 	for _, dir := range []string{configDir(t, "{}"), "../../conf.example"} {
 		addr, cfg, err := readConfig(dir)
-		if err != nil || addr != "127.0.0.1:6060" || cfg != (pprofx.Config{}) {
+		if err != nil || addr != "127.0.0.1:18880" || cfg != (pprofx.Config{}) {
 			t.Fatalf("%s 默认配置 = %s %+v, %v", dir, addr, cfg, err)
 		}
 	}
@@ -76,8 +76,8 @@ func TestConfig(t *testing.T) {
 		}
 	}
 	for _, body := range []string{
-		"addr: ':6060'", "addr: '0.0.0.0:6060'", "addr: '[::]:6060'", "addr: '192.0.2.1:6060'",
-		"addr: 'localhost:6060'", "addr: '127.0.0.1:0'", "addr: '127.0.0.1:65536'", "addr: '[::1%eth0]:6060'",
+		"addr: ':18880'", "addr: '0.0.0.0:18880'", "addr: '[::]:18880'", "addr: '192.0.2.1:18880'",
+		"addr: 'localhost:18880'", "addr: '127.0.0.1:0'", "addr: '127.0.0.1:65536'", "addr: '[::1%eth0]:18880'",
 		"addr: '127.0.0.1'", "trace: 'true'", "heap: 1", "unknown: false",
 	} {
 		if _, err := decl.Build(t.Context(), configDir(t, body)); err == nil || !strings.Contains(err.Error(), "pprof.yaml") {

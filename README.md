@@ -69,13 +69,18 @@ baize new --resource mysql:orders --resource mysql:archive --service http --serv
 # 为 HTTP 服务添加独立的本机诊断端口
 baize new --service http --service pprof api-service
 
+# HTTP 服务和两个 WebSocket 实例共用一个进程监控端口
+baize new --service http --service realtime:app --service realtime:chat --service prometheus chat-service
+
 # 独立 NATS 消费进程
 baize new --resource nats:events --service nats-consumer:events event-worker
 ```
 
 - `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、SQLite、HTTP 下游客户端、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
-- `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`pprof`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
+- `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`pprof`、`prometheus`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
 - `--service pprof` 可单独使用，也可与其他服务组合。每个项目只能指定一次，不接受实例名。脚手架在 `bootstrap/service.go` 中装配 `pprofboot.Service()`，并复制 `conf.example/pprof.yaml`。诊断端点由组件直接提供，无需生成 `internal/pprof/` 目录或注册业务路由。默认监听地址和采集开关见[运行时诊断](#运行时诊断)。
+- `--service prometheus` 生成监控服务声明、`conf.example/prometheus.yaml` 和 `deploy/monitoring/` 下的项目目标清单。可单独使用，每个项目只能指定一次，不接受实例名。详见 [Prometheus 监控](#prometheus-监控)。
+- 模板默认监听本机。HTTP 使用 `8880`，Realtime 按声明顺序从 `8881`、`8882` 依次分配，保留 `18880` 给 pprof、`18881` 给 Prometheus。增减诊断或监控服务不影响业务端口。已有项目显式填写的地址保持有效，省略 HTTP 的 `addr` 时监听 `:8880`，请同步检查网关和探针配置。
 - 选择 `http` 或 `realtime:<实例>` 时，脚手架按 Qilin 的 `baize-openresty-stack` 示例布局生成 `deploy/openresty/`。站点文件 `conf.d/10-<项目名>.conf` 默认使用 `<项目名>.example.invalid`。部署前替换为实际域名并加入 Lego 清单，将站点、`upstream.conf`、`location.conf` 和 `healthcheck.lua` 按原相对路径合入网关的 `config/openresty/`，再将项目名加入 `lua/lib/baize_projects.lua`。接入与旧项目迁移见[OpenResty 反向代理与主动健康检查](build/service/openresty/README.md)。
 - 选择 MySQL、PostgreSQL、ClickHouse 或 SQLite 时，脚手架生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个实例的会话入口都带数据库类型前缀。MySQL 和 PostgreSQL 通过 `*gormx.Sessions` 区分主从，例如 `repository.MySQLOrdersSessions().MasterDB(ctx)`。ClickHouse 和 SQLite 通过 `*gormx.SingleDBSessions` 统一读写，例如 `repository.ClickHouseEventsSessions().DB(ctx)` 和 `repository.SQLiteDefaultSessions().DB(ctx)`。
 - 选择 `--service http` 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
@@ -96,7 +101,7 @@ baize new --resource nats:events --service nats-consumer:events event-worker
 
 下面用 Go 1.27.3 或更高版本启动一个返回 `hello` 的 HTTP 服务，无需数据库或云账号。示例固定使用 `v0.1.4`。接入本页的 HTTP 认证功能时，请选用包含 `httpauth` 的后续标签或提交。
 
-**1. 创建项目并复制监听配置。** 在终端执行以下命令。模板来自安装的模块，默认监听 `127.0.0.1:8888`。
+**1. 创建项目并复制监听配置。** 在终端执行以下命令。模板来自安装的模块，默认监听 `127.0.0.1:8880`。
 
 ```sh
 mkdir hello-baize
@@ -147,7 +152,7 @@ func main() {
 }
 ```
 
-运行 `go run .`，在另一个终端执行 `curl http://127.0.0.1:8888/hello`，应收到 `hello`。按 Ctrl+C 结束服务。默认入口配置是 `./conf/app.yaml`，也可用 `go run . --conf /path/to/app.yaml` 指定。
+运行 `go run .`，在另一个终端执行 `curl http://127.0.0.1:8880/hello`，应收到 `hello`。按 Ctrl+C 结束服务。默认入口配置是 `./conf/app.yaml`，也可用 `go run . --conf /path/to/app.yaml` 指定。
 
 ### HTTP 服务的构建与部署模板
 
@@ -218,7 +223,7 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 
 在 [app.yaml](conf.example/app.yaml) 的 `disabledServices` 中填写服务类型可停用该类型的全部服务。填写 `类型:实例名` 只停用完整名称匹配的实例，例如 `nats-consumer:orders`。
 
-**停用内置 HTTP、Cron 或 pprof 服务时，分别填写 `http`、`cron` 或 `pprof`。** 这三个内置服务没有实例名。`http:default`、`cron:default` 和 `pprof:default` 能通过格式校验，但不会停用对应的内置服务，也不会因未匹配而报错。
+**停用内置 HTTP、Cron、pprof 或 Prometheus 服务时，分别填写 `http`、`cron`、`pprof` 或 `prometheus`。** 这四个服务没有实例名。附加 `:default` 能通过格式校验，但不会停用对应的内置服务，也不会因未匹配而报错。
 
 ### 配置与适配器
 
@@ -233,6 +238,7 @@ make build-test GOOS=darwin GOARCH=arm64 TEST_OUTDIR=output-test-darwin-arm64
 | WebSocket 客户端 IP | 在各 `realtime.<实例>.yaml` 的 `trustedProxies` 中填写服务实际看到的可信代理 IP 或 CIDR，与 `gin.yaml` 独立。`Build` 在发布实例前设置可信代理，同一 Server 的所有入口共用该配置。直接调用 `realtime.Register(name, server, nil)` 时沿用原配置，第三个参数传入 `&proxies` 可完整覆盖。省略 `trustedProxies`、只写 `trustedProxies:` 或填 `null` 时沿用工厂的 `Transport.TrustedProxies`，默认不信任任何代理。显式列表完整覆盖工厂配置，`[]` 和空字符串 `""` 都会关闭代理信任。独立监听和直接挂载均将客户端 IP 传给 `Authenticate(ctx, request, clientIP)`，旧回调须增加第三个参数。`ClientInfo` 新增内部字段，原来按位置赋值的结构体字面量须改用字段名。调用方和前置中间件不得改写 HTTP Server 填写的 `Request.RemoteAddr`，该地址用于判断代理是否可信。`Session.ClientIP()` 与 `Revalidate(ctx, info)` 中的 `info.ClientIP()` 返回同一握手地址，`Session.RemoteAddr()` 保留直连地址和端口。 |
 | HTTP、Cron 与 WebSocket | HTTP 监听和 Gin 中间件分别配置。服务间接口可在 `gin.yaml` 中设置 `requireLogID: true`，强制调用方传入 `PIXIU-Log-Id`。Cron 支持固定间隔、Cron 表达式和随机间隔，Realtime 使用独立监听地址。[HTTP](conf.example/http.yaml) · [Gin](conf.example/gin.yaml) · [Cron](conf.example/cron.yaml) · [Realtime](conf.example/realtime.app.yaml) |
 | Go 运行时诊断 | `pprofboot.Service()` 在独立回环端口提供进程级诊断，纯 Cron 和 NATS 进程也可使用。[pprof 配置](conf.example/pprof.yaml) |
+| Prometheus 监控 | `prometheusboot.Service()` 独立提供 `GET /metrics`，支持 Go 运行时、进程、HTTP 和业务指标。[Prometheus 配置](conf.example/prometheus.yaml) |
 | Elasticsearch | 按集群主版本导入 `bootstrap/elasticsearchboot/v7`、`v8` 或 `v9`，启动时校验版本。[连接配置](conf.example/elasticsearch.default.yaml) |
 | 阿里云 | 按需声明对象存储、临时凭据或 Elasticsearch 管理端客户端。每个 OSS 实例绑定一个 Bucket。[OSS](conf.example/aliyunossx.default.yaml) · [STS](conf.example/aliyunstsx.oss.yaml) · [ES 管理端](conf.example/aliyunesx.search-control.yaml) |
 
@@ -244,7 +250,7 @@ ClickHouse 通过 `clickhouseboot.Instances("analytics")` 声明命名实例，�
 
 新建项目时显式选择 `--service pprof` 即可接入诊断服务，例如 `baize new --service pprof diagnostics`。已有项目可导入 `github.com/bpcoder16/baize/bootstrap/pprofboot`，在 `Plan.Services` 中声明一次 `pprofboot.Service()`，并将 [pprof.yaml](conf.example/pprof.yaml) 复制到入口配置同目录。
 
-`addr` 默认 `127.0.0.1:6060`，只接受回环 IP 和非零端口。同机各进程须分配不同端口，监听失败会触发统一停机。诊断端口不提供健康探针，样本可能包含内部堆栈，请勿经业务网关转发。
+`addr` 默认 `127.0.0.1:18880`，只接受回环 IP 和非零端口。同机各进程须分配不同端口，监听失败会触发统一停机。诊断端口不提供健康探针，样本可能包含内部堆栈，请勿经业务网关转发。
 
 `pprof.yaml` 默认开放 `cpu`、`heap`、`allocs`、`goroutine` 和 `trace`。采集前已取消的请求会跳过。CPU 采样和执行跟踪按请求启动，取消请求会提前结束计时。关闭端点不会改变 Go 的堆采样率。
 
@@ -262,11 +268,11 @@ CPU 停采后需要生成、压缩并写出样本，Trace 只需写完最后一�
 在服务所在主机运行以下命令。每次只执行一项采集，并发采集返回 429。
 
 ```bash
-curl -fsS http://127.0.0.1:6060/debug/pprof/
-go tool pprof 'http://127.0.0.1:6060/debug/pprof/profile?seconds=10'
-go tool pprof http://127.0.0.1:6060/debug/pprof/heap
-go tool pprof http://127.0.0.1:6060/debug/pprof/goroutine
-curl -fsS -o trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=3'
+curl -fsS http://127.0.0.1:18880/debug/pprof/
+go tool pprof 'http://127.0.0.1:18880/debug/pprof/profile?seconds=10'
+go tool pprof http://127.0.0.1:18880/debug/pprof/heap
+go tool pprof http://127.0.0.1:18880/debug/pprof/goroutine
+curl -fsS -o trace.out 'http://127.0.0.1:18880/debug/pprof/trace?seconds=3'
 go tool trace trace.out
 ```
 
@@ -275,6 +281,47 @@ go tool trace trace.out
 与 HTTP、Cron 一样，`pprof` 可以单独声明。若 `disabledServices` 过滤后仅剩 `pprof`，进程仍可常驻，但 `bin/control start` 会因缺少健康地址而失败。此时请[直接运行二进制文件](build/service/README.md#无健康探针的进程)。已声明的服务全部禁用时，启动返回 `apprun.ErrNoServices` 并跳过资源初始化。
 
 在 `app.yaml` 设置 `disabledServices: [pprof]` 可跳过内置诊断服务的配置读取和构造。带实例名的规则只匹配完整服务名，`pprof:default` 不会停用名为 `pprof` 的内置服务。
+
+### Prometheus 监控
+
+新项目可用以下命令启用监控。
+
+```sh
+baize new --service http --service prometheus order-service
+cd order-service
+cp -R conf.example conf
+go run .
+```
+
+已有项目导入 `github.com/bpcoder16/baize/bootstrap/prometheusboot`，在 `Plan.Services` 中加入一次 `prometheusboot.Service()`，将 [prometheus.yaml](conf.example/prometheus.yaml) 复制到入口配置同目录。启动后在另一终端执行 `curl -fsS http://127.0.0.1:18881/metrics`。指标端口不提供健康探针，也无需挂载到业务路由。
+
+| 配置 | 默认值 | 作用 |
+| --- | --- | --- |
+| `addr` | `127.0.0.1:18881` | 独立监听地址，端口须非零。同机多进程需分配不同端口。 |
+| `maxRequestsInFlight` | `2` | 同时处理的抓取请求上限，超过时返回 503。填 0 使用默认值，负值无效。 |
+| `goRuntime` | `true` | 导出 Go 运行时指标。 |
+| `process` | `true` | 导出当前进程指标，具体可用项取决于平台与权限。 |
+| `httpMetrics` | `true` | 仅在启用 Gin HTTP 时注册请求指标，与访问日志开关相互独立。 |
+
+同时启用 HTTP 和 Prometheus 时，声明顺序不限。关闭 `httpMetrics` 或禁用 HTTP 时，以下指标均不注册。
+
+| 指标 | 应用侧标签 | 统计内容 |
+| --- | --- | --- |
+| `baize_http_server_errors_total` | 无 | 进程返回 5xx 的请求总数，初始为 0 |
+| `baize_http_server_recovered_panics_total` | 无 | 进程恢复的 panic 总数，初始为 0 |
+| `baize_http_server_requests_total` | `method`、`route`、`status_class` | 各状态类别的请求数 |
+| `baize_http_server_request_duration_seconds` | `method`、`route` | 请求耗时直方图，单位为秒 |
+| `baize_http_server_recovered_panics_by_route_total` | `method`、`route` | 按路由定位已恢复的 panic |
+
+告警使用前两项。首次抓取到零值后，`increase(baize_http_server_recovered_panics_total[5m]) > 0` 可识别窗口内的首次增长。进程启动到首次抓取之间的异常仍需结合日志排查。panic 恢复后返回 500 时两项各增加一次，若已提交 2xx 响应则仅增加 panic 计数。两项不能相加作为错误请求总数。
+
+路由明细按需创建。路由用模板（如 `/orders/:id`），未匹配请求归入 `unmatched`，非常用方法归入 `OTHER`。`status_class` 取值为 `1xx` 到 `5xx`、`aborted` 或 `unknown`。探针、内置 OpenAPI 文档和成功 Hijack 的请求跳过统计。
+
+业务可在 `Plan.Prepare` 或服务的 `Build` 中用 [prometheusboot.FromContext(ctx)](bootstrap/prometheusboot/doc.go) 取得本次启动的独立注册表。配置 `disabledServices: [prometheus]` 后跳过配置读取和注册表创建，业务应在返回 `ok == false` 时跳过注册。
+
+业务指标使用自己的前缀。保留 `go_`、`process_`、`baize_` 及其派生名，避免直方图首次产生样本后才发生冲突。自定义采集器应并发安全，直接读取内存快照，远程统计由后台任务更新。取消请求无法中止正在执行的采集。性能回归可运行 `go test -run '^$' -bench '^BenchmarkHTTP' -benchmem ./bootstrap/prometheusboot`。
+
+脚手架按项目生成 `deploy/monitoring/config/prometheus/scrape.d/targets/baize/<项目名>.prod.yaml`，默认 `targets: []`。生产包和测试包都会携带所有环境的清单，均不会自动发布。正式交付使用新的空输出目录。若输出目录中有源目录已移除的目标清单，打包会报错并保留旧文件。待 Qilin 提供统一抓取任务后，按[监控接入说明](build/service/monitoring/README.md)只交付对应项目和环境的单份清单。跨主机或容器抓取时，改用监控端可达的内网地址并限制访问来源。
 
 ### HTTP 下游客户端
 

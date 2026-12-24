@@ -1,7 +1,7 @@
 # 与 app.yaml 放在同一目录，文件名为 realtime.<实例名>.yaml，实例名与代码声明一致。
 
 # WebSocket 独立监听。/health 和 /ready 始终保留，升级路径须使用其他地址。
-addr: "127.0.0.1:8889"  # 必填，示例仅监听本机
+addr: "127.0.0.1:8881"  # 必填，示例仅监听本机
 path: "/ws/app"         # 必填，WebSocket 升级路径，须以 / 开头
 
 # Realtime 运行时 /health 返回 200，尚未运行或已停收时返回 503。

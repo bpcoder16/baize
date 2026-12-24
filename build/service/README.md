@@ -10,7 +10,7 @@ Linux amd64 的生产包和测试包都附带 `bin/deploy_local_node.sh`。滚�
 
 ## 无健康探针的进程
 
-Cron、NATS 消费者和 pprof 都不提供 `/health`。如果 `disabledServices` 过滤后只剩这些服务中的一个或多个，程序仍可常驻。可在部署根目录直接启动程序。
+Cron、NATS 消费者、pprof 和 Prometheus 都不提供 `/health`。如果 `disabledServices` 过滤后只剩这些服务中的一个或多个，程序仍可常驻。可在部署根目录直接启动程序。
 
 ```bash
 "./bin/$(cat bin/.binary-name)" --conf ./conf/app.yaml
@@ -21,6 +21,10 @@ Cron、NATS 消费者和 pprof 都不提供 `/health`。如果 `disabledServices
 无健康探针时，`--health-targets` 会报告 `no enabled services with health targets` 并以状态码 1 退出。`bin/control start` 无法启动程序。即使进程已在运行，`bin/control status` 也会返回失败。
 
 **不要对这类进程执行 `bin/control restart` 或 `bin/deploy_local_node.sh`。** `restart` 先停止旧进程，再检查健康地址，可能导致旧进程已停、新进程未启动。滚动发布脚本会调用 `restart`，失败后保留摘流标记。
+
+## 交付监控配置
+
+`baize new --service prometheus` 生成 `conf.example/prometheus.yaml` 和 `deploy/monitoring/`。生产包与测试包均携带所有环境的清单。正式交付使用新的空输出目录，发现源目录已移除的旧目标清单时，打包报错并保留原文件。应用启动与滚动发布均不会自动更新监控端。按[监控接入说明](monitoring/README.md)仅向 Qilin 交付本次部署对应的 `<项目名>.<环境>.yaml`，不要覆盖整个目录。
 
 ## 配置探针
 
