@@ -148,20 +148,22 @@ func (p *project) render(dir, baizeDir, version string) error {
 func (p *project) renderDeployment(dir, baizeDir, group string, files ...string) error {
 	source := os.DirFS(filepath.Join(baizeDir, "build/service", group))
 	root := path.Join("deploy.example", group)
-	doc, err := fs.ReadFile(source, "README.md")
-	if err != nil {
-		return err
-	}
-	if err := writeFile(dir, path.Join(root, "README.md"), doc); err != nil {
-		return err
-	}
 	for _, name := range files {
 		dest := strings.ReplaceAll(name, "example-service", p.Name)
 		if err := renderFile(source, dir, name+".tmpl", path.Join(root, dest), p); err != nil {
 			return err
 		}
 	}
-	return nil
+	readme := path.Join(root, "README.md")
+	if group == "monitoring" {
+		return renderFile(source, dir, "README.md", readme, p)
+	}
+	// 网关说明按原文复制，避免把 Lua 长字符串的 [[...]] 当成模板指令。
+	doc, err := fs.ReadFile(source, "README.md")
+	if err != nil {
+		return err
+	}
+	return writeFile(dir, readme, doc)
 }
 
 // 仅规范化项目名前缀，保留实例名以区分 foo-bar 和 foo_bar。

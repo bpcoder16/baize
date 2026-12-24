@@ -785,14 +785,18 @@ func TestMonitoringTargets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if bytes.Contains(guide, []byte("order-service")) || bytes.Contains(guide, []byte("[[.Name]]")) {
+			t.Errorf("%s 的监控接入说明残留示例项目名或模板变量", name)
+		}
 		for _, want := range []string{
+			targets + "/" + file,
 			"`baize-monitoring`",
 			"`baize-monitoring-nats`",
 			"`node`",
 			"`instance`",
+			name + "-01",
 			"example/baize/README.md",
-			`up{job="baize",service="order-service",env="prod"}`,
-			`count by (instance) (up{job="baize"}) > 1`,
+			fmt.Sprintf(`up{job="baize",service="%s",env="prod"}`, name),
 		} {
 			if !strings.Contains(string(guide), want) {
 				t.Errorf("%s 的监控接入说明缺少 %q", name, want)

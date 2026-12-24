@@ -324,12 +324,21 @@ go run .
 sum by (env, service) (rate(baize_http_server_completed_requests_total{job="baize"}[5m]))
 ```
 
-计算相同范围的 5xx 占比，无请求时不显示比例。
+计算最近 5 分钟的 5xx 占比。与 Qilin 面板一样，先按全部标签双向匹配两项速率，再分别按环境和项目求和。
+滚动升级期间，只有两个计数器都能计算速率的实例参与统计。无配对样本或请求速率为零时留空。
 
 ```promql
-sum by (env, service) (rate(baize_http_server_errors_total{job="baize"}[5m]))
+sum by (env, service) (
+  rate(baize_http_server_errors_total{job="baize"}[5m])
+  and rate(baize_http_server_completed_requests_total{job="baize"}[5m])
+)
 /
-(sum by (env, service) (rate(baize_http_server_completed_requests_total{job="baize"}[5m])) > 0)
+(
+  sum by (env, service) (
+    rate(baize_http_server_completed_requests_total{job="baize"}[5m])
+    and rate(baize_http_server_errors_total{job="baize"}[5m])
+  ) > 0
+)
 ```
 
 首次抓取前的增量无法从采样还原。首次抓取到零值后，`increase(baize_http_server_recovered_panics_total[5m]) > 0` 可识别窗口内的首次增长。恢复 panic 后返回 500 时，5xx 和 panic 各计一次。若已提交 2xx 响应，仍计一次 panic，不计入 5xx。不能将两者相加作为错误请求总数。
@@ -342,7 +351,7 @@ sum by (env, service) (rate(baize_http_server_errors_total{job="baize"}[5m]))
 
 脚手架生成 `deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/<项目名>.prod.yaml`，默认 `targets: []`。首次接入时将模板复制到部署侧，按环境维护 `<项目名>.<环境>.yaml`。扩缩容时直接更新对应集群的清单，无需重新构建业务程序。
 
-Qilin 的 `baize-monitoring` 和 `baize-monitoring-nats` 均提供统一的 `baize` 抓取任务。跨主机或容器抓取时，改用监控端可达的内网地址并限制访问来源。按[监控接入说明](build/service/monitoring/README.md)在部署侧填写实际目标，原子替换对应项目和环境的清单，再到 Prometheus Targets 核对实例。
+Qilin 的 `baize-monitoring` 和 `baize-monitoring-nats` 共用 `baize` 抓取任务。脚手架会将[监控接入说明模板](build/service/monitoring/README.md)中的 `[[.Name]]` 替换为项目原名。按生成的 `deploy.example/monitoring/README.md` 准备清单，再按 Qilin 随包说明备份、发布和验收。
 
 ### HTTP 下游客户端
 
