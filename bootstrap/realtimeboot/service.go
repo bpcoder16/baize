@@ -166,7 +166,19 @@ func (s *service) stop() error {
 }
 
 func (s *service) wait(ctx context.Context) error {
-	return errors.Join(s.http.Wait(ctx), s.server.Wait(ctx))
+	httpErr := s.http.Wait(ctx)
+	serverErr := s.server.Wait(ctx)
+	// 两侧共享同一等待期限。直接返回纯超时，便于 apprun 统一报告，其他错误仍须保留。
+	switch {
+	case httpErr == nil:
+		return serverErr
+	case serverErr == nil:
+		return httpErr
+	case httpErr == context.DeadlineExceeded && serverErr == context.DeadlineExceeded:
+		return context.DeadlineExceeded
+	default:
+		return errors.Join(httpErr, serverErr)
+	}
 }
 
 func (s *service) cancel() {
