@@ -33,11 +33,11 @@ type Server struct {
 	sessions sync.Map
 	// 索引会话及 topic 订阅，供广播及按用户、设备、topic 推送时定位目标。
 	targets pushIndex
-	// 接纳推送与 Stop 封门必须在同一把锁内完成。
+	// 串行化推送登记和订阅变更，排空前须等已通过就绪检查的登记完成。
 	pushMu sync.Mutex
 	// 跟踪已接纳的推送，Stop 等待投递结束后再排空传输队列。
 	pushes sync.WaitGroup
-	// 保证停止接纳与异步排空流程只启动一次。
+	// Stop 和 Cancel 共用一次异步排空。
 	stopOnce sync.Once
 	// 标记强制取消，使进行中的推送停止后续投递。
 	canceled atomic.Bool
@@ -126,12 +126,20 @@ func (s *Server) Ready() bool { return s.state.Load() == serverRunning }
 
 // Stop 启动有序排空，不提前取消已接纳的业务。
 func (s *Server) Stop() error {
+	s.pushMu.Lock()
+	s.state.Store(serverStopped)
+	s.pushMu.Unlock()
+	_ = s.endpoint.StopInput()
+	s.startDrain()
+	return nil
+}
+
+func (s *Server) startDrain() {
 	s.stopOnce.Do(func() {
-		s.pushMu.Lock()
-		s.state.Store(serverStopped)
-		s.pushMu.Unlock()
-		_ = s.endpoint.StopInput()
 		go func() {
+			// Cancel 不等 pushMu。须先等已通过 Ready 检查的推送执行完 Add，再开始 Wait。
+			s.pushMu.Lock()
+			s.pushMu.Unlock()
 			// 已接纳的投递先完成入队，然后传输层排空发送队列。
 			s.pushes.Wait()
 			_ = s.endpoint.Stop()
@@ -139,7 +147,6 @@ func (s *Server) Stop() error {
 			close(s.done)
 		}()
 	})
-	return nil
 }
 
 // Wait 只等待收尾，期限到达时由调用方显式 Cancel。
@@ -159,11 +166,12 @@ func (s *Server) Wait(ctx context.Context) error {
 	return s.endpoint.Wait(ctx)
 }
 
-// Cancel 通知强制取消；忽略取消的业务仍会延迟 Done。
+// Cancel 停止接纳并通知强制取消，不等待并发 Stop 或推送登记。忽略取消的业务仍会延迟 Done。
 func (s *Server) Cancel() {
-	_ = s.Stop()
+	s.state.Store(serverStopped)
 	s.canceled.Store(true)
 	s.endpoint.Cancel()
+	s.startDrain()
 }
 
 func (s *Server) Done() <-chan struct{} { return s.done }

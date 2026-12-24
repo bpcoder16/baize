@@ -12,6 +12,42 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestCancelDuringPushRegistration(t *testing.T) {
+	s, h := startTestServer(t, baseConfig())
+	dial(t, h, SubprotocolJSON)
+	awaitTargets(t, s, 1)
+	session := s.targets.snapshot(pushTarget{kind: allTargets})[0]
+
+	// 模拟推送已通过 Ready 检查、尚未登记到 pushes，Stop 和 Cancel 同时到达。
+	s.pushMu.Lock()
+	unlock := sync.OnceFunc(s.pushMu.Unlock)
+	defer unlock()
+	stopped := make(chan error, 1)
+	go func() { stopped <- s.Stop() }()
+	canceled := make(chan struct{})
+	go func() {
+		s.Cancel()
+		close(canceled)
+	}()
+	await(t, canceled)
+	if s.Ready() || !s.canceled.Load() || session.Context().Err() != context.Canceled {
+		t.Fatal("Cancel 返回时仍接纳推送或尚未取消会话")
+	}
+	await(t, s.endpoint.Done())
+	s.pushes.Add(1)
+	unlock()
+	if err := await(t, stopped); err != nil {
+		t.Error(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := s.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("已接纳的推送未完成时 Wait 提前返回: %v", err)
+	}
+	s.pushes.Done()
+	await(t, s.Done())
+}
+
 func TestCancelIdleSessionWithoutOnClose(t *testing.T) {
 	opened := make(chan string, 1)
 	cfg := baseConfig()

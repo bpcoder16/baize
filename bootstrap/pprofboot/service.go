@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/bpcoder16/baize/bootstrap"
@@ -64,6 +65,8 @@ func readConfig(dir string) (string, pprofx.Config, error) {
 
 // Service 声明进程唯一的 pprof 服务，可单独运行，也可与其他常驻服务一起运行。
 // Build 读取入口配置同目录的 pprof.yaml，Run 才开启所选采样并监听。
+// 每次 Build 返回的实例只能启动一次，监听失败后如需重试，须重新 Build。
+// 提前停收后 Run 不再开启采样。
 // 开启 mutex 或 block 时由本服务独占对应的进程采样设置。
 func Service() bootstrap.Service {
 	return bootstrap.Service{
@@ -85,10 +88,35 @@ func build(_ context.Context, dir string) (apprun.Service, error) {
 	if err != nil {
 		return apprun.Service{}, err
 	}
+	return newService(server, cfg.StartSampling), nil
+}
+
+func newService(server *httpserver.Server, startSampling func() func()) apprun.Service {
+	const (
+		created uint32 = iota
+		running
+		stopped
+	)
+	var state atomic.Uint32
+	runDone := make(chan struct{})
+	cancel := func() {
+		// 未启动就停收时不会再有 Run 负责清理。否则由先启动的 Run 在恢复采样设置后通知。
+		if state.Swap(stopped) == created {
+			close(runDone)
+		}
+		server.Cancel()
+	}
 	return apprun.Service{
 		Name: constant.ServicePprof,
 		Run: func() error {
-			stopSampling := cfg.StartSampling()
+			if !state.CompareAndSwap(created, running) {
+				if state.Load() == stopped {
+					return nil
+				}
+				return httpserver.ErrStarted
+			}
+			defer close(runDone)
+			stopSampling := startSampling()
 			defer stopSampling()
 			runErr := server.Run()
 			if errors.Is(runErr, httpserver.ErrClosed) {
@@ -97,13 +125,27 @@ func build(_ context.Context, dir string) (apprun.Service, error) {
 			return runErr
 		},
 		Stop: func() error {
-			// 仅调用 server.Stop() 会让在途采集继续，长时间的 CPU 采集可能耗尽各服务共享的停机时间。
-			// 停机时可以中断诊断采集，因此使用 server.Cancel()，在停收后取消请求的 Context，
-			// 让 CPU 和 Trace 提前结束采集。
-			server.Cancel()
+			// 停收时就中断 CPU 和 Trace 采集，避免占满共享停机期限。
+			cancel()
 			return nil
 		},
-		Wait:   server.Wait,
-		Cancel: server.Cancel,
-	}, nil
+		Wait: func(ctx context.Context) error {
+			if err := server.Wait(ctx); err != nil {
+				return err
+			}
+			// HTTP 关闭不代表采样已恢复。已完成时优先返回结果，保持重复 Wait 的语义。
+			select {
+			case <-runDone:
+				return nil
+			default:
+			}
+			select {
+			case <-runDone:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		Cancel: cancel,
+	}
 }

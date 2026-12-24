@@ -12,11 +12,13 @@ import (
 	"runtime"
 	"runtime/trace"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/pixiu/infra/apprun"
+	"github.com/bpcoder16/pixiu/infra/httpserver"
 	"github.com/bpcoder16/pixiu/infra/pprofx"
 )
 
@@ -105,14 +107,141 @@ func TestStopBeforeRunAndListenError(t *testing.T) {
 			if err := s.Stop(); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if err := s.Run(); (err == nil) != stopFirst {
-			t.Fatalf("提前停收=%t，Run 返回 %v", stopFirst, err)
+			if err := s.Run(); err != nil {
+				t.Fatalf("提前停收后 Run 返回 %v", err)
+			}
+		} else {
+			var opErr *net.OpError
+			if err := s.Run(); !errors.As(err, &opErr) || opErr.Op != "listen" {
+				t.Fatalf("端口占用时 Run 应返回监听错误，得到 %v", err)
+			}
+			if runtime.SetMutexProfileFraction(-1) != 29 {
+				t.Fatal("监听失败后未恢复采样率")
+			}
+			if err := s.Run(); !errors.Is(err, httpserver.ErrStarted) {
+				t.Fatalf("监听失败后重复 Run = %v，期望 ErrStarted", err)
+			}
+			if runtime.SetMutexProfileFraction(-1) != 29 {
+				t.Fatal("重复 Run 改动了采样率")
+			}
 		}
 		s.Cancel()
 		if err := s.Wait(t.Context()); err != nil || runtime.SetMutexProfileFraction(-1) != 29 {
 			t.Fatalf("退出未正常回收: %v", err)
 		}
+	}
+}
+
+func testServer(t *testing.T) *httpserver.Server {
+	t.Helper()
+	server, err := httpserver.New(httpserver.Config{Addr: "127.0.0.1:0"}, http.NotFoundHandler())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server
+}
+
+func TestLateRunSkipsSampling(t *testing.T) {
+	for _, mode := range []string{"Stop", "Cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newService(testServer(t), func() func() {
+				t.Error("停收后不应启动采样")
+				return func() {}
+			})
+			if mode == "Cancel" {
+				s.Cancel()
+			} else if err := s.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := s.Wait(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Run(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCancelDuringSamplingStart(t *testing.T) {
+	server := testServer(t)
+	starting, resume := make(chan struct{}), make(chan struct{})
+	cleaning, finish := make(chan struct{}), make(chan struct{})
+	releaseStart := sync.OnceFunc(func() { close(resume) })
+	releaseCleanup := sync.OnceFunc(func() { close(finish) })
+	defer releaseStart()
+	defer releaseCleanup()
+	s := newService(server, func() func() {
+		close(starting)
+		<-resume
+		return func() {
+			close(cleaning)
+			<-finish
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- s.Run() }()
+	select {
+	case <-starting:
+	case <-ctx.Done():
+		t.Fatal("未进入采样初始化")
+	}
+	if err := s.Run(); !errors.Is(err, httpserver.ErrStarted) {
+		t.Fatalf("重复 Run = %v，期望 ErrStarted", err)
+	}
+
+	stopped := make(chan error, 2)
+	go func() { stopped <- s.Stop() }()
+	go func() {
+		s.Cancel()
+		stopped <- nil
+	}()
+	for range 2 {
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("Stop 或 Cancel 被采样初始化阻塞")
+		}
+	}
+	// HTTP 已关闭，只有采样初始化和清理仍在进行。已取消的 ctx 可直接探测 Wait 是否提前成功。
+	if err := server.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	probe, stop := context.WithCancel(ctx)
+	stop()
+	if err := s.Wait(probe); !errors.Is(err, context.Canceled) {
+		t.Errorf("采样初始化未结束时 Wait = %v", err)
+	}
+	releaseStart()
+	select {
+	case <-cleaning:
+	case <-ctx.Done():
+		t.Fatal("停收后未清理采样")
+	}
+	if err := s.Wait(probe); !errors.Is(err, context.Canceled) {
+		t.Errorf("采样清理未结束时 Wait = %v", err)
+	}
+	releaseCleanup()
+	if err := s.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Wait(probe); err != nil {
+		t.Fatalf("已完成的 Wait 应返回稳定结果: %v", err)
+	}
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("清理后 Run 未返回")
 	}
 }
 
@@ -234,9 +363,12 @@ func TestService(t *testing.T) {
 	if err := s.Wait(ctx); err != nil {
 		t.Fatalf("停机未及时中断采集: %v", err)
 	}
+	if trace.IsEnabled() || runtime.SetMutexProfileFraction(-1) != 31 {
+		t.Fatal("Wait 成功后未恢复采样设置")
+	}
 	select {
 	case err := <-done:
-		if err != nil || trace.IsEnabled() || runtime.SetMutexProfileFraction(-1) != 31 {
+		if err != nil {
 			t.Fatalf("退出清理失败: %v", err)
 		}
 	case <-ctx.Done():
