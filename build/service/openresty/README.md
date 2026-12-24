@@ -7,7 +7,7 @@
 | HTTP Gin | 200 | 503 | 200 |
 | Realtime | 204 | 503 | 200 |
 
-## 1. 准备项目文件
+## 1. 从项目模板准备网关配置
 
 Baize 生成的网关配置依赖 Qilin 的 `baize-openresty-stack`。先按 Qilin 仓库
 `package/baize-openresty-stack/README.md` 部署网关。公共日志格式、WebSocket 映射、
@@ -18,12 +18,12 @@ Go 应用的构建和启动流程保持独立。
 `proxy-http.inc`，每个 WebSocket 路由引入 `proxy-websocket.inc`。两者已包含
 `proxy-common.inc`，项目只需配置路由、`proxy_pass` 和日志。
 
-以 `baize new --service http --service realtime:app order-service` 为例，脚手架生成本文和四份项目配置。
+以 `baize new --service http --service realtime:app order-service` 为例，脚手架生成本文和四份网关配置模板。
 配置目录与 Qilin 的 `assets/example/openresty/` 一致，站点的默认域名为 `order-service.example.invalid`。
 仅启用 HTTP 或 Realtime 时只生成相应的上游组、路由和探测调用。后台项目跳过整个目录。
 
 ```text
-deploy/openresty/
+deploy.example/openresty/
 ├── README.md
 ├── conf.d/
 │   ├── 10-order-service.conf
@@ -34,9 +34,12 @@ deploy/openresty/
     └── healthcheck.lua
 ```
 
-`make package` 和 `make package-test` 将现有 `deploy/openresty/` 原样复制到
-`output/deploy/openresty/` 和 `output-test/deploy/openresty/`，目录不存在时跳过。
-复用输出目录时不会清除旧文件。升级 Go 依赖也不会刷新宿主副本，旧项目的迁移步骤见第 3 节。
+首次接入时，将业务项目 `deploy.example/openresty/` 下的 `conf.d/` 和 `lua/` 按原目录结构
+复制到目标集群的配置工作区。以下步骤均修改部署侧副本。各集群独立维护域名、节点 IP、
+端口、权重和主备关系，业务仓库只保留模板。
+
+`make package` 和 `make package-test` 均不复制模板，也不会发布网关配置。
+升级 Baize 不会自动迁移旧目录或刷新项目模板，已有项目的迁移步骤见第 3 节。
 
 ### 核对应用和探测清单
 
@@ -95,12 +98,12 @@ done
 
 以下路径以 Qilin 网关部署目录为根。也可以在继承 `baize-openresty-stack` 的业务子模板中按相同布局维护 `assets/config/openresty/`。
 
-1. **配置站点**。将应用包 `deploy/openresty/conf.d/10-order-service.conf` 中的
+1. **配置站点**。将部署侧副本 `conf.d/10-order-service.conf` 中的
    `order-service.example.invalid` 替换为实际的小写完整域名，在 Lego 清单
    `config/lego/openresty/domains.conf` 中登记同一域名。每个站点只填一个域名。
    站点在 `server` 块外引入项目的 `upstream.conf`，块内通过 `snippets/https.inc` 按域名加载证书，
    再引入 `location.conf`，其余路径返回 404。
-2. **复制项目文件**。按第 1 节替换示例节点。将 `deploy/openresty/` 下的
+2. **合入项目文件**。按第 1 节替换示例节点。将部署侧副本中的
    `conf.d/10-order-service.conf`、`conf.d/baize/order-service/` 和 `lua/lib/order-service/`
    按原相对路径合入网关的 `config/openresty/`，保留已有项目和公共文件。
    网关自动加载顶层站点文件，避免重复引入。核实网关有 `lua/lib/qilin/baize_ready.lua`。
@@ -125,13 +128,14 @@ return { "order-service" }
 - **升级代理配置**。先升级网关或补齐上述三个片段，再部署新版 `location.conf`。
   旧项目可继续使用原有内联配置。迁移时逐个路由核对自定义请求头、超时和重试策略，
   用相应的协议片段替换已有的同类指令，避免重复配置。
-- **旧项目迁移**。先备份原配置。在临时目录用相同项目名和服务选项运行新版 `baize new`，
+- **旧项目迁移**。先备份原配置。旧版 `deploy/openresty/` 中的实际集群配置移交部署侧管理。
+  在临时目录用相同项目名和服务选项运行新版 `baize new`，
   将生成的 `conf.d/10-<项目名>.conf` 与已有站点合并，保留实际域名、节点、端口、权重和自定义路由。
   同一个项目只加载一份站点配置。将原 `conf/baize/<项目名>/` 迁至 `conf.d/baize/<项目名>/`，
   按第 4 节更新日志路径。将 `lua/<项目名>/healthcheck.lua` 迁至 `lua/lib/<项目名>/`，
   参照第 1 节改用公共探针，去掉原有的探测实现和调用中的路径参数。
   将旧公共入口注册的项目名合并到网关清单，停止分发旧的 `conf/baize/http.conf` 和
-  `lua/init_worker.lua`，不要覆盖网关的公共文件。使用空输出目录重新打包。
+  `lua/init_worker.lua`，不要覆盖网关的公共文件。
 
 ## 4. 核对代理行为和日志
 

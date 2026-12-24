@@ -41,7 +41,7 @@ func TestProject(t *testing.T) {
 				"internal/cron", "internal/infra", "internal/nats", "internal/http",
 				"internal/model", "internal/realtime", "internal/repository",
 				"openapi", "errorcode", "conf.example/gin.yaml", "conf.example/http.yaml", "conf.example/pprof.yaml",
-				"conf.example/prometheus.yaml", "deploy/monitoring",
+				"conf.example/prometheus.yaml", "deploy.example",
 			},
 		},
 		{
@@ -66,9 +66,9 @@ func services() []baize.Service {
 		),
 	}
 }`,
-				"openapi/v1.go":                                    "@title shop",
-				"deploy/openresty/conf.d/10-shop.conf":             "server_name shop.example.invalid;",
-				"deploy/openresty/conf.d/baize/shop/location.conf": "error_log /var/log/openresty/shop.error.log warn;",
+				"openapi/v1.go": "@title shop",
+				"deploy.example/openresty/conf.d/10-shop.conf":             "server_name shop.example.invalid;",
+				"deploy.example/openresty/conf.d/baize/shop/location.conf": "error_log /var/log/openresty/shop.error.log warn;",
 				"Makefile":                         "OPENAPI_MODULES ?= v1",
 				"conf.example/gin.yaml":            "",
 				"conf.example/http.yaml":           `addr: "127.0.0.1:8880"`,
@@ -82,7 +82,7 @@ func services() []baize.Service {
 			},
 			absent: []string{
 				"errorcode", "internal/model/entity", "internal/repository", "internal/infra/httpcall", "conf.example/httpcall.default.yaml",
-				"conf.example/prometheus.yaml", "deploy/monitoring",
+				"conf.example/prometheus.yaml", "deploy.example/monitoring",
 			},
 		},
 		{
@@ -161,7 +161,7 @@ func services() []baize.Service {
 				"conf.example/pprof.yaml": `addr: "127.0.0.1:18880"`,
 				"README.md":               "conf/pprof.yaml",
 			},
-			absent: []string{"internal/pprof", "internal/http", "openapi", "deploy/openresty", "conf.example/gin.yaml", "conf.example/http.yaml"},
+			absent: []string{"internal/pprof", "internal/http", "openapi", "deploy.example", "conf.example/gin.yaml", "conf.example/http.yaml"},
 		},
 		{
 			name:     "prometheus only",
@@ -179,12 +179,12 @@ func services() []baize.Service {
 		prometheusboot.Service(),
 	}
 }`,
-				"conf.example/prometheus.yaml": `addr: "127.0.0.1:18881"`,
-				"README.md":                    "http://127.0.0.1:18881/metrics",
-				"deploy/monitoring/README.md":  "file_sd_configs",
-				"deploy/monitoring/config/prometheus/scrape.d/targets/baize/shop.prod.yaml": "- targets: []",
+				"conf.example/prometheus.yaml":        `addr: "127.0.0.1:18881"`,
+				"README.md":                           "http://127.0.0.1:18881/metrics",
+				"deploy.example/monitoring/README.md": "file_sd_configs",
+				"deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/shop.prod.yaml": "- targets: []",
 			},
-			absent: []string{"internal/prometheus", "internal/http", "openapi", "deploy/openresty", "conf.example/http.yaml", "conf.example/pprof.yaml"},
+			absent: []string{"internal/prometheus", "internal/http", "openapi", "deploy.example/openresty", "conf.example/http.yaml", "conf.example/pprof.yaml"},
 		},
 		{
 			name:      "mysql only",
@@ -688,7 +688,7 @@ func services() []baize.Service {
 					}
 				}
 			}
-			for _, path := range tc.absent {
+			for _, path := range append(tc.absent, "deploy") {
 				if _, err := os.Stat(filepath.Join(dir, path)); !os.IsNotExist(err) {
 					t.Errorf("unexpected %s (%v)", path, err)
 				}
@@ -710,7 +710,7 @@ func TestRealtimePortBoundaries(t *testing.T) {
 }
 
 func TestMonitoringTargets(t *testing.T) {
-	const targets = "deploy/monitoring/config/prometheus/scrape.d/targets/baize"
+	const targets = "deploy.example/monitoring/config/prometheus/scrape.d/targets/baize"
 	shared := t.TempDir()
 	// 文件发现目录由多个项目共用，保留原名以区分连字符和下划线。
 	for _, name := range []string{"Order_Service-api", "Order-Service-api"} {
@@ -754,12 +754,48 @@ func TestMonitoringTargets(t *testing.T) {
 		if err := dec.Decode(&groups); err != io.EOF {
 			t.Errorf("%s 只允许一个 YAML 文档，读取下一份得到 %v", file, err)
 		}
-		if !bytes.Contains(data, []byte("10.0.0.11:18881")) {
-			t.Errorf("%s 缺少抓取地址示例", file)
+		// 去掉示例 YAML 的注释前缀，验证整组复制后仍能解析，节点名随项目渲染。
+		var examples strings.Builder
+		for line := range strings.Lines(string(data)) {
+			if strings.HasPrefix(line, "# - ") || strings.HasPrefix(line, "#   ") {
+				examples.WriteString(strings.TrimPrefix(line, "# "))
+			}
+		}
+		dec = yaml.NewDecoder(strings.NewReader(examples.String()))
+		dec.KnownFields(true)
+		if err := dec.Decode(&groups); err != nil || len(groups) != 3 {
+			t.Fatalf("%s 应包含一组多节点和两组独立命名的示例，得到 %v，错误 %v", file, groups, err)
+		}
+		addrs := []string{"10.0.0.11:18881", "10.0.0.12:18881"}
+		want["role"] = "api"
+		if !slices.Equal(groups[0].Targets, addrs) || !maps.Equal(groups[0].Labels, want) {
+			t.Errorf("%s 多节点示例应共用一组标签，得到 %v", file, groups[0])
+		}
+		for i, group := range groups[1:] {
+			want["node"] = fmt.Sprintf("%s-%02d", name, i+1)
+			if !slices.Equal(group.Targets, []string{addrs[i]}) || !maps.Equal(group.Labels, want) {
+				t.Errorf("%s 的 %s 应独立使用标签 %v，得到 %v", file, addrs[i], want, group)
+			}
 		}
 		doc, err := os.ReadFile(filepath.Join(dir, "README.md"))
 		if err != nil || !strings.Contains(string(doc), targets+"/"+file) || !strings.Contains(string(doc), "httpMetrics") {
 			t.Errorf("missing monitoring instructions for %s: %v", name, err)
+		}
+		guide, err := os.ReadFile(filepath.Join(dir, "deploy.example/monitoring/README.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"`baize-monitoring`",
+			"`baize-monitoring-nats`",
+			"`node`",
+			"`instance`",
+			"python3 ./check-baize-targets.py --candidate",
+			`up{job="baize",service="order-service",env="prod"}`,
+		} {
+			if !strings.Contains(string(guide), want) {
+				t.Errorf("%s 的监控接入说明缺少 %q", name, want)
+			}
 		}
 	}
 }
@@ -801,7 +837,7 @@ func TestDiagnosticServicesREADME(t *testing.T) {
 			if strings.Contains(doc, "conf/pprof.yaml") != slices.Contains(tc.services, "pprof") {
 				t.Error("README.md 中的 pprof 配置说明与服务清单不符")
 			}
-			for _, path := range []string{"conf/prometheus.yaml", "deploy/monitoring/README.md"} {
+			for _, path := range []string{"conf/prometheus.yaml", "deploy.example/monitoring/README.md"} {
 				if strings.Contains(doc, path) != slices.Contains(tc.services, "prometheus") {
 					t.Errorf("README.md 中的 %s 与服务清单不符", path)
 				}
@@ -851,17 +887,17 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				}
 				return string(b)
 			}
-			if strings.Contains(read("README.md"), "deploy/openresty/README.md") != (len(tc.checks) > 0) {
+			if strings.Contains(read("README.md"), "deploy.example/openresty/README.md") != (len(tc.checks) > 0) {
 				t.Error("unexpected OpenResty documentation link")
 			}
 			if len(tc.checks) == 0 {
-				if _, err := os.Stat(filepath.Join(dir, "deploy/openresty")); !os.IsNotExist(err) {
-					t.Errorf("unexpected deploy/openresty (%v)", err)
+				if _, err := os.Stat(filepath.Join(dir, "deploy.example/openresty")); !os.IsNotExist(err) {
+					t.Errorf("unexpected deploy.example/openresty (%v)", err)
 				}
 				return
 			}
-			// 项目包只交付本站点及其依赖，不能覆盖网关公共入口或项目清单。
-			root := filepath.Join(dir, "deploy/openresty")
+			// 只生成本站点及其依赖的模板，不包含网关公共入口或项目清单。
+			root := filepath.Join(dir, "deploy.example/openresty")
 			var files []string
 			err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 				if err != nil || entry.IsDir() {
@@ -887,7 +923,7 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 			if !slices.Equal(files, wantFiles) {
 				t.Fatalf("unexpected OpenResty files: %v", files)
 			}
-			site := read("deploy/openresty/conf.d/10-order-service.conf")
+			site := read("deploy.example/openresty/conf.d/10-order-service.conf")
 			outer, server, found := strings.Cut(site, "server {")
 			if !found || !strings.Contains(outer, "include /etc/qilin/openresty/conf.d/baize/order-service/upstream.conf;") ||
 				!strings.Contains(server, "server_name order-service.example.invalid;") ||
@@ -896,19 +932,19 @@ func TestOpenRestyHealthcheck(t *testing.T) {
 				!strings.Contains(server, "location / {\n        return 404;\n    }") {
 				t.Errorf("unexpected OpenResty site:\n%s", site)
 			}
-			lua := read("deploy/openresty/lua/lib/order-service/healthcheck.lua")
+			lua := read("deploy.example/openresty/lua/lib/order-service/healthcheck.lua")
 			if !strings.Contains(lua, `local check = require "qilin.baize_ready"`) ||
 				strings.Contains(lua, "spawn_checker") || strings.Contains(lua, "resty.upstream.healthcheck") ||
 				strings.Count(lua, "\ncheck(") != len(tc.checks) || !strings.Contains(lua, strings.Join(tc.checks, "\n")) {
 				t.Errorf("unexpected checks:\n%s", lua)
 			}
-			doc := read("deploy/openresty/README.md")
+			doc := read("deploy.example/openresty/README.md")
 			if !strings.Contains(doc, "baize-openresty-stack") || !strings.Contains(doc, "lua/lib/baize_projects.lua") ||
 				!strings.Contains(read("README.md"), "baize-openresty-stack") {
 				t.Error("missing Qilin gateway or probe registration instructions")
 			}
-			upstreams := read("deploy/openresty/conf.d/baize/order-service/upstream.conf")
-			locations := read("deploy/openresty/conf.d/baize/order-service/location.conf")
+			upstreams := read("deploy.example/openresty/conf.d/baize/order-service/upstream.conf")
+			locations := read("deploy.example/openresty/conf.d/baize/order-service/location.conf")
 			for _, location := range strings.Split(locations, "\nlocation ")[1:] {
 				route, _, _ := strings.Cut(location, " {")
 				snippet := "proxy-http.inc"

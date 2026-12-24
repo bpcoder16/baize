@@ -74,6 +74,10 @@ func TestPrometheusPlan(t *testing.T) {
 	api := httpboot.Gin(func(r *gin.Engine) {
 		r.GET("/orders/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 		r.GET("/panic", func(*gin.Context) { panic("test") })
+		r.GET("/committed", func(c *gin.Context) {
+			c.String(http.StatusAccepted, "accepted")
+			panic("after response")
+		})
 	})
 	services := []bootstrap.Service{api, prometheusboot.Service()}
 	if mode == "prometheus-first" {
@@ -151,9 +155,10 @@ func TestPrometheusPlan(t *testing.T) {
 	get(httpAddr, "/ready", http.StatusOK)
 	if mode == "http-first" || mode == "prometheus-first" {
 		body := get(metricsAddr, "/metrics", http.StatusOK)
-		if !strings.Contains(body, "\nbaize_http_server_errors_total 0\n") ||
+		if !strings.Contains(body, "\nbaize_http_server_completed_requests_total 0\n") ||
+			!strings.Contains(body, "\nbaize_http_server_errors_total 0\n") ||
 			!strings.Contains(body, "\nbaize_http_server_recovered_panics_total 0\n") {
-			t.Errorf("首个业务请求前未导出异常计数零值：%s", body)
+			t.Errorf("首个业务请求前未导出进程级 HTTP 计数零值：%s", body)
 		}
 	}
 	get(httpAddr, "/orders/42", http.StatusNoContent)
@@ -163,6 +168,9 @@ func TestPrometheusPlan(t *testing.T) {
 		return
 	}
 	get(httpAddr, "/panic", http.StatusInternalServerError)
+	if body := get(httpAddr, "/committed", http.StatusAccepted); body != "accepted" {
+		t.Errorf("恢复 panic 后已提交的响应被改写：%q", body)
+	}
 	get(metricsAddr, "/health", http.StatusNotFound)
 	body := get(metricsAddr, "/metrics", http.StatusOK)
 	if !strings.Contains(body, "\nshop_orders 7\n") {
@@ -175,12 +183,15 @@ func TestPrometheusPlan(t *testing.T) {
 		return
 	}
 	for _, sample := range []string{
+		`baize_http_server_completed_requests_total 5`,
 		`baize_http_server_requests_total{method="GET",route="/orders/:id",status_class="2xx"} 2`,
+		`baize_http_server_requests_total{method="GET",route="/committed",status_class="2xx"} 1`,
 		`baize_http_server_requests_total{method="GET",route="unmatched",status_class="4xx"} 1`,
 		`baize_http_server_request_duration_seconds_count{method="GET",route="/orders/:id"} 2`,
 		`baize_http_server_errors_total 1`,
-		`baize_http_server_recovered_panics_total 1`,
+		`baize_http_server_recovered_panics_total 2`,
 		`baize_http_server_recovered_panics_by_route_total{method="GET",route="/panic"} 1`,
+		`baize_http_server_recovered_panics_by_route_total{method="GET",route="/committed"} 1`,
 	} {
 		if !strings.Contains(body, "\n"+sample+"\n") {
 			t.Errorf("缺少样本 %s，抓取结果：%s", sample, body)

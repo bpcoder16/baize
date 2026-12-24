@@ -23,7 +23,7 @@ const usage = `Baize 服务脚手架
 
 示例
   baize new order-service
-  baize new --service http --service pprof api-service
+  baize new --service http --service pprof --service prometheus api-service
   baize new --resource mysql:orders --service http --service cron order-service
 
 运行 baize new --help 查看完整选项和支持的资源、服务类型。`

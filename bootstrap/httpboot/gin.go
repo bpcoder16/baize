@@ -3,7 +3,6 @@ package httpboot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 
 	"github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/baize/bootstrap/internal/drainprobe"
+	"github.com/bpcoder16/baize/bootstrap/internal/httpobserve"
+	"github.com/bpcoder16/baize/bootstrap/internal/httpservice"
 	"github.com/bpcoder16/baize/constant"
 	"github.com/bpcoder16/pixiu/infra/apprun"
 	"github.com/bpcoder16/pixiu/infra/configx"
@@ -46,8 +47,8 @@ func Gin(register func(*gin.Engine), modules ...ginx.OpenAPIModule) bootstrap.Se
 			}
 			return httpCfg.Addr, nil
 		},
-		Build: func(_ context.Context, dir string) (apprun.Service, error) {
-			return build(dir, register, modules)
+		Build: func(ctx context.Context, dir string) (apprun.Service, error) {
+			return build(ctx, dir, register, modules)
 		},
 	}
 }
@@ -64,12 +65,13 @@ func readConfig(dir string) (*ginConfig, *httpserver.Config, error) {
 		return nil, nil, err
 	}
 	if httpCfg.Addr == "" {
-		httpCfg.Addr = ":8888" // 与 Pixiu httpserver 的默认监听地址一致。
+		// 显式设置白泽的默认端口，让探针发现和实际监听使用同一个地址。
+		httpCfg.Addr = ":8880"
 	}
 	return cfg, httpCfg, nil
 }
 
-func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule) (apprun.Service, error) {
+func build(ctx context.Context, dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule) (apprun.Service, error) {
 	cfg, httpCfg, err := readConfig(dir)
 	if err != nil {
 		return apprun.Service{}, err
@@ -85,6 +87,10 @@ func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule)
 		DisableAccessLog: cfg.DisableAccessLog,
 		LogRequestInfo:   cfg.LogRequestInfo,
 		LogResponseInfo:  cfg.LogResponseInfo,
+	}
+	engineConfig.Observe, err = httpobserve.New(ctx)
+	if err != nil {
+		return apprun.Service{}, err
 	}
 	if len(cfg.CORS) > 0 {
 		middleware, corsErr := ginx.NewCORS(cfg.CORS...)
@@ -117,18 +123,5 @@ func build(dir string, register func(*gin.Engine), modules []ginx.OpenAPIModule)
 	if register != nil {
 		register(engine)
 	}
-	return apprun.Service{
-		Name: constant.ServiceHTTP,
-		Run: func() error {
-			runErr := server.Run()
-			// 停收可能先于监听，服务管理器将这种交错视为正常退出。
-			if errors.Is(runErr, httpserver.ErrClosed) {
-				return nil
-			}
-			return runErr
-		},
-		Stop:   server.Stop,
-		Wait:   server.Wait,
-		Cancel: server.Cancel,
-	}, nil
+	return httpservice.Service(constant.ServiceHTTP, server), nil
 }

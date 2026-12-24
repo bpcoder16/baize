@@ -13,6 +13,7 @@ build-test: check-output openapi
 
 package build-release: override out = $$OUTDIR
 package-test build-test: override out = $$TEST_OUTDIR
+# 显式指定标签，避免生产包从 GOFLAGS 继承 with_openapi。
 build-release: override tags :=
 build-test: override tags := with_openapi
 
@@ -94,7 +95,6 @@ openapi:
 	mv -f "$$next" "$$list"; \
 	while IFS= read -r name; do mv -f "$$stage/$$name" "openapi/$$name"; done < "$$list"
 
-# 显式指定标签，避免生产包从 GOFLAGS 继承 with_openapi。
 build-release build-test:
 	mkdir -p "$(out)/bin"
 	@$(target_go) version
@@ -109,10 +109,6 @@ package-test: build-test
 package package-test:
 	mkdir -p "$(out)/conf.example" "$(out)/log" "$(out)/status/$$BINARY_NAME"
 	cp -R conf.example/. "$(out)/conf.example/"
-	@if [ -d deploy/openresty ]; then \
-		mkdir -p "$(out)/deploy/openresty" && \
-		cp -R deploy/openresty/. "$(out)/deploy/openresty/"; \
-	fi
 	install -m 755 "$$BAIZE_TEMPLATE/control" "$$BAIZE_TEMPLATE/supervise" "$$BAIZE_TEMPLATE/deploy_local_node.sh" "$$BAIZE_TEMPLATE/sync_files.sh" "$(out)/bin/"
 	printf '%s\n' "$$BINARY_NAME" > "$(out)/bin/.binary-name"
 else

@@ -65,9 +65,15 @@ make package-test
 部署包目标为 Linux amd64。输出目录为 `output/` 和 `output-test/`，部署时在包内准备 `conf/`。
 [[if index .Features "sqlite"]]Makefile 默认启用 CGO。跨平台打包时，需将 `CC` 设置为面向 Linux amd64 的 C 交叉编译器。
 [[end -]]
-[[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。生产包和测试包原样复制 `deploy/openresty/`。网关配置依赖 Qilin 的 `baize-openresty-stack`。
+[[if or (index .Features "http") (index .Features "realtime")]]使用 `./bin/control start` 启动并探测服务。[[else if .ServiceCalls]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[else]]使用 `./bin/[[.Name]]` 运行一次性任务。资源初始化和准备步骤完成后进程退出。[[end]]
+[[if or (index .Features "http") (index .Features "realtime") (index .Features "prometheus")]]
+## 接入 Qilin
 
-按[接入说明](deploy/openresty/README.md)将站点 `conf.d/10-[[.Name]].conf` 中的 `[[.Name]].example.invalid` 替换为实际域名并加入 Lego 清单。将站点文件连同 `conf.d/baize/[[.Name]]/` 和 `lua/lib/[[.Name]]/` 按原相对路径合入网关的 `config/openresty/`，在 `lua/lib/baize_projects.lua` 中登记一次 `"[[.Name]]"`。网关容器内的项目日志为 `/var/log/openresty/[[.Name]].access.log` 和 `/var/log/openresty/[[.Name]].error.log`。[[else if .ServiceCalls]]纯后台服务通过 `./bin/[[.Name]]` 直接运行。`bin/control` 启动检查需要 HTTP 或 Realtime 服务提供健康探针。[[else]]使用 `./bin/[[.Name]]` 运行一次性任务。资源初始化和准备步骤完成后进程退出。[[end]]
+`deploy.example/` 只存放项目接入模板，生产包和测试包均不包含该目录。首次接入时将所需模板复制到部署侧，由各集群独立维护实际配置。
+[[if or (index .Features "http") (index .Features "realtime")]]
+按[网关接入说明](deploy.example/openresty/README.md)配置 `baize-openresty-stack`。在部署侧将站点 `conf.d/10-[[.Name]].conf` 中的 `[[.Name]].example.invalid` 替换为实际域名并加入 Lego 清单，按集群拓扑配置上游节点。将站点文件连同 `conf.d/baize/[[.Name]]/` 和 `lua/lib/[[.Name]]/` 按原相对路径合入网关的 `config/openresty/`，在 `lua/lib/baize_projects.lua` 中登记一次 `"[[.Name]]"`。网关容器内的项目日志为 `/var/log/openresty/[[.Name]].access.log` 和 `/var/log/openresty/[[.Name]].error.log`。
+[[end -]]
 [[if index .Features "prometheus"]]
-生产包和测试包均携带 `deploy/monitoring/` 下所有环境的清单。正式交付使用新的空输出目录。目标清单 `deploy/monitoring/config/prometheus/scrape.d/targets/baize/[[.Name]].prod.yaml` 默认留空。按[监控接入说明](deploy/monitoring/README.md)填写监控端可达的内网地址，只向 Qilin 交付对应环境的 `[[.Name]].<环境>.yaml`，请勿覆盖整个目录。
+目标模板 `deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/[[.Name]].prod.yaml` 默认使用 `targets: []`。按[监控接入说明](deploy.example/monitoring/README.md)在部署侧填写监控端可达的内网地址，预检并发布对应环境的 `[[.Name]].<环境>.yaml`。
+[[end -]]
 [[end -]]

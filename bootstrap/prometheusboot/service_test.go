@@ -192,6 +192,9 @@ func TestServiceLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if s.Name != decl.Name {
+			t.Fatalf("监控服务名称 = %q，期望 %q", s.Name, decl.Name)
+		}
 		if stopFirst {
 			if err := s.Stop(); err != nil {
 				t.Fatal(err)

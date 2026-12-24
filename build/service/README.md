@@ -22,13 +22,13 @@ Cron、NATS 消费者、pprof 和 Prometheus 都不提供 `/health`。如果 `di
 
 **不要对这类进程执行 `bin/control restart` 或 `bin/deploy_local_node.sh`。** `restart` 先停止旧进程，再检查健康地址，可能导致旧进程已停、新进程未启动。滚动发布脚本会调用 `restart`，失败后保留摘流标记。
 
-## 交付监控配置
+## 配置监控
 
-`baize new --service prometheus` 生成 `conf.example/prometheus.yaml` 和 `deploy/monitoring/`。生产包与测试包均携带所有环境的清单。正式交付使用新的空输出目录，发现源目录已移除的旧目标清单时，打包报错并保留原文件。应用启动与滚动发布均不会自动更新监控端。按[监控接入说明](monitoring/README.md)仅向 Qilin 交付本次部署对应的 `<项目名>.<环境>.yaml`，不要覆盖整个目录。
+`baize new --service prometheus` 生成应用配置示例 `conf.example/prometheus.yaml` 和监控接入模板 `deploy.example/monitoring/`。生产包和测试包均携带 `conf.example/`，跳过 `deploy.example/` 和旧版 `deploy/`。首次接入时按[监控接入说明](monitoring/README.md)将模板复制到部署侧，按环境维护和发布 `<项目名>.<环境>.yaml`。应用启动与滚动发布均不会更新监控端。
 
 ## 配置探针
 
-首次接入请按[OpenResty 反向代理与主动健康检查](openresty/README.md)配置 Qilin 的 `baize-openresty-stack` 并验证摘流和恢复。`baize new` 为 HTTP 或 Realtime 项目生成 `deploy/openresty/`，包含说明和本项目的四份配置。生产包和测试包按原路径复制该目录，目录不存在时跳过。部署前将 `conf.d/10-<项目名>.conf` 中的 `<项目名>.example.invalid` 替换为实际域名并加入 Lego 清单。将站点文件连同 `conf.d/baize/<项目名>/` 和 `lua/lib/<项目名>/` 合入网关的 `config/openresty/`，更新 `lua/lib/baize_projects.lua`。网关独立部署，单节点发布脚本使用固定等待时间，不查询网关状态。
+`baize new` 为 HTTP 或 Realtime 项目生成 `deploy.example/openresty/`。首次接入时按[OpenResty 反向代理与主动健康检查](openresty/README.md)将模板复制到部署侧，配置 Qilin 的 `baize-openresty-stack` 并验证摘流和恢复。各集群独立维护域名、节点和主备关系。单节点发布脚本使用固定等待时间，不查询网关状态。
 
 Gin 和每个启用的 Realtime 实例都内置 `/health` 和 `/ready`。**升级时请删除 `conf/gin.yaml` 和 `conf/realtime.<实例名>.yaml` 中的 `drainProbes` 键**，包括值为 `true` 的旧配置。保留该键会触发未知字段错误。宿主自定义路由应避开这两个路径。配置远端 OpenResty 主动探测每个对外端口的 `GET /ready`。可接流时 Gin 返回 200，Realtime 返回 204，摘流时都返回 503。Gin 启用 `requireLogID` 时，网关探测请求也要携带 `PIXIU-Log-Id`。首次使用前应先让线上节点运行支持探针的版本，并确认 OpenResty 已开始探测。
 

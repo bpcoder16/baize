@@ -55,7 +55,7 @@ func (p *project) render(dir, baizeDir, version string) error {
 		case "app":
 			content, configErr = replaceSetting(content, `appName: "example"`, "appName: "+strconv.Quote(p.Name))
 		case "realtime.app":
-			content, configErr = replaceSetting(content, "127.0.0.1:8889", fmt.Sprintf("127.0.0.1:%d", file.port))
+			content, configErr = replaceSetting(content, "127.0.0.1:8881", fmt.Sprintf("127.0.0.1:%d", file.port))
 			if configErr == nil {
 				content, configErr = replaceSetting(content, `"/ws/app"`, strconv.Quote("/ws/"+strings.TrimPrefix(file.name, "realtime.")))
 			}
@@ -76,26 +76,20 @@ func (p *project) render(dir, baizeDir, version string) error {
 		return renderErr
 	}
 	if p.Features["http"] || p.Features["realtime"] {
-		// 网关文件与示例配置取自同一版本，随应用打包、单独部署。
-		source := os.DirFS(filepath.Join(baizeDir, "build/service/openresty"))
-		doc, err := fs.ReadFile(source, "README.md")
-		if err != nil {
-			return err
-		}
-		if err := writeFile(dir, "deploy/openresty/README.md", doc); err != nil {
-			return err
-		}
-		// 沿用 Qilin 示例的目录结构，只替换路径中的项目名，公共配置和探针清单由网关维护。
-		for _, name := range []string{
+		if err := p.renderDeployment(dir, baizeDir, "openresty",
 			"conf.d/10-example-service.conf",
 			"conf.d/baize/example-service/upstream.conf",
 			"conf.d/baize/example-service/location.conf",
 			"lua/lib/example-service/healthcheck.lua",
-		} {
-			dest := strings.ReplaceAll(name, "example-service", p.Name)
-			if err := renderFile(source, dir, name+".tmpl", "deploy/openresty/"+dest, p); err != nil {
-				return err
-			}
+		); err != nil {
+			return err
+		}
+	}
+	if p.Features["prometheus"] {
+		if err := p.renderDeployment(dir, baizeDir, "monitoring",
+			"config/prometheus/scrape.d/targets/baize/example-service.prod.yaml",
+		); err != nil {
+			return err
 		}
 	}
 	for _, database := range p.Databases {
@@ -128,8 +122,8 @@ func (p *project) render(dir, baizeDir, version string) error {
 		}
 	}
 	for _, s := range serviceTypes {
-		// pprof 已由基础模板装配，配置也已复制，无需生成独立的业务代码。
-		if !p.Features[s.kind] || s.kind == "pprof" {
+		// 诊断和监控服务由基础模板装配，无需生成独立的业务代码。
+		if !p.Features[s.kind] || s.kind == "pprof" || s.kind == "prometheus" {
 			continue
 		}
 		if renderErr := p.renderTree(dir, s.kind); renderErr != nil {
@@ -145,6 +139,26 @@ func (p *project) render(dir, baizeDir, version string) error {
 		dest := path.Join("internal/realtime/router", stem+".go")
 		if renderErr := renderFile(templates, dir, "templates/realtime-router/handlers.go.tmpl", dest, instance); renderErr != nil {
 			return renderErr
+		}
+	}
+	return nil
+}
+
+// 接入模板沿用 Qilin 的目录结构，实际节点和域名由各部署环境维护。
+func (p *project) renderDeployment(dir, baizeDir, group string, files ...string) error {
+	source := os.DirFS(filepath.Join(baizeDir, "build/service", group))
+	root := path.Join("deploy.example", group)
+	doc, err := fs.ReadFile(source, "README.md")
+	if err != nil {
+		return err
+	}
+	if err := writeFile(dir, path.Join(root, "README.md"), doc); err != nil {
+		return err
+	}
+	for _, name := range files {
+		dest := strings.ReplaceAll(name, "example-service", p.Name)
+		if err := renderFile(source, dir, name+".tmpl", path.Join(root, dest), p); err != nil {
+			return err
 		}
 	}
 	return nil

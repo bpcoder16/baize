@@ -1,0 +1,29 @@
+# 默认不抓取。复制到部署侧后，任选一种示例去掉注释，替换下面的空目标组并填写实际地址。
+# 每个进程只登记一次，文件名中的环境须与 env 一致。
+- targets: []
+  labels:
+    env: "prod"
+    service: "[[.Name]]"
+    role: "default"
+
+# 示例一（共用标签）。同一角色的节点放在一组，Prometheus 用 instance 区分地址。
+# - targets: ["10.0.0.11:18881", "10.0.0.12:18881"]
+#   labels:
+#     env: "prod"
+#     service: "[[.Name]]"
+#     role: "api"
+
+# 示例二（独立命名）。每个节点单独一组，node 只写稳定名称，地址仍由 instance 提供。
+# node 为可选标签。当前 Qilin 预检暂不接受该标签，请省略两行 node 或使用示例一。
+# - targets: ["10.0.0.11:18881"]
+#   labels:
+#     env: "prod"
+#     service: "[[.Name]]"
+#     role: "api"
+#     node: "[[.Name]]-01"
+# - targets: ["10.0.0.12:18881"]
+#   labels:
+#     env: "prod"
+#     service: "[[.Name]]"
+#     role: "api"
+#     node: "[[.Name]]-02"

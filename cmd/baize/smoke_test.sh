@@ -97,9 +97,10 @@ go build ./...
 make package GOOS=linux GOARCH=amd64
 cmp "$source_dir/conf.example/pprof.yaml" output/conf.example/pprof.yaml
 cmp "$source_dir/conf.example/prometheus.yaml" output/conf.example/prometheus.yaml
-target=deploy/monitoring/config/prometheus/scrape.d/targets/baize/smoke-shop.prod.yaml
+target=deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/smoke-shop.prod.yaml
 grep -Fxq '    service: "smoke-shop"' "$target"
-cmp "$target" "output/$target"
+grep -Fq 'server_name smoke-shop.example.invalid;' deploy.example/openresty/conf.d/10-smoke-shop.conf
+[[ ! -e deploy && ! -e output/deploy && ! -e output/deploy.example ]]
 binary=output/bin/smoke-shop
 [[ -x "$binary" && "$(cat output/bin/.binary-name)" == smoke-shop ]]
 info=$(go version -m "$binary")

@@ -1,0 +1,16 @@
+# 在 Plan.Services 中声明一次 prometheusboot.Service()。此文件与 app.yaml 放在同一目录。
+# 修改后重启生效。整体停用时在 app.yaml 配置 disabledServices: [prometheus]。
+
+# 独立的 GET /metrics 端口，默认仅本机访问。跨主机抓取时改为业务节点的内网地址，
+# 只允许监控端访问。同一台机器的不同进程应使用不同的非零端口。
+addr: "127.0.0.1:18881"
+
+# 同时处理的抓取请求上限。0 使用默认值 2，负值无效。超过上限返回 HTTP 503。
+maxRequestsInFlight: 2
+
+# 三个开关默认均为 true。进程指标的可用范围取决于操作系统和权限。
+goRuntime: true
+process: true
+
+# 启用 HTTP 服务后，请求总数、5xx 和恢复的 panic 计数从 0 开始导出，路由明细按需创建。
+httpMetrics: true

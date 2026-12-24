@@ -79,9 +79,9 @@ baize new --resource nats:events --service nats-consumer:events event-worker
 - `--resource 类型[:实例]` 可以重复，默认实例名为 `default`。支持 MySQL、PostgreSQL、ClickHouse、SQLite、HTTP 下游客户端、Redis、NATS、Elasticsearch 7/8/9 以及阿里云 OSS、STS 和 Elasticsearch 管理端。具体拼写见 `baize new --help`。每个实例生成一份 YAML，启动前填写实际配置。
 - `--service` 显式给出进程内的完整服务清单，支持 `http`、`cron`、`pprof`、`prometheus`、`nats-consumer:<实例>`、`realtime:<实例>`。消费者需要显式选择同名 NATS 资源。纯后台进程可直接运行二进制，使用部署包的 `bin/control` 需要启用提供健康探针的 HTTP 或 Realtime 服务。
 - `--service pprof` 可单独使用，也可与其他服务组合。每个项目只能指定一次，不接受实例名。脚手架在 `bootstrap/service.go` 中装配 `pprofboot.Service()`，并复制 `conf.example/pprof.yaml`。诊断端点由组件直接提供，无需生成 `internal/pprof/` 目录或注册业务路由。默认监听地址和采集开关见[运行时诊断](#运行时诊断)。
-- `--service prometheus` 生成监控服务声明、`conf.example/prometheus.yaml` 和 `deploy/monitoring/` 下的项目目标清单。可单独使用，每个项目只能指定一次，不接受实例名。详见 [Prometheus 监控](#prometheus-监控)。
+- `--service prometheus` 生成监控服务声明、`conf.example/prometheus.yaml` 和 `deploy.example/monitoring/` 下的目标清单模板。可单独使用，每个项目只能指定一次，不接受实例名。详见 [Prometheus 监控](#prometheus-监控)。
 - 模板默认监听本机。HTTP 使用 `8880`，Realtime 按声明顺序从 `8881`、`8882` 依次分配，保留 `18880` 给 pprof、`18881` 给 Prometheus。增减诊断或监控服务不影响业务端口。已有项目显式填写的地址保持有效，省略 HTTP 的 `addr` 时监听 `:8880`，请同步检查网关和探针配置。
-- 选择 `http` 或 `realtime:<实例>` 时，脚手架按 Qilin 的 `baize-openresty-stack` 示例布局生成 `deploy/openresty/`。站点文件 `conf.d/10-<项目名>.conf` 默认使用 `<项目名>.example.invalid`。部署前替换为实际域名并加入 Lego 清单，将站点、`upstream.conf`、`location.conf` 和 `healthcheck.lua` 按原相对路径合入网关的 `config/openresty/`，再将项目名加入 `lua/lib/baize_projects.lua`。接入与旧项目迁移见[OpenResty 反向代理与主动健康检查](build/service/openresty/README.md)。
+- 选择 `http` 或 `realtime:<实例>` 时，脚手架按 Qilin 的 `baize-openresty-stack` 布局在 `deploy.example/openresty/` 生成站点、上游节点、路由和健康检查模板。首次接入时将模板复制到部署侧，按集群配置实际域名和节点。接入与旧项目迁移见[OpenResty 反向代理与主动健康检查](build/service/openresty/README.md)。
 - 选择 MySQL、PostgreSQL、ClickHouse 或 SQLite 时，脚手架生成 `internal/model/entity/` 和 `internal/repository/sessions.go`。每个实例的会话入口都带数据库类型前缀。MySQL 和 PostgreSQL 通过 `*gormx.Sessions` 区分主从，例如 `repository.MySQLOrdersSessions().MasterDB(ctx)`。ClickHouse 和 SQLite 通过 `*gormx.SingleDBSessions` 统一读写，例如 `repository.ClickHouseEventsSessions().DB(ctx)` 和 `repository.SQLiteDefaultSessions().DB(ctx)`。
 - 选择 `--service http` 时生成 `internal/model/request/` 和 `internal/model/response/`。空叶子目录会写入 `.gitkeep`，便于 Git 保留目录结构。生成后在 `bootstrap/resource.go`、`bootstrap/service.go` 分别追加自定义的 `bootstrap.Resource`、`bootstrap.Service`。
 - `--resource httpcall` 可独立于 `--service http` 使用。脚手架生成 `internal/infra/httpcall/client.go` 和每个实例的 `conf.example/httpcall.<实例名>.yaml`。使用 `httpcall.DefaultRequest(ctx)` 创建默认实例的请求，选择 `httpcall:orders` 后可调用 `httpcall.OrdersRequest(ctx).Get("/orders")`。通过 `httpcall.DefaultClient()` 或 `httpcall.OrdersClient()` 借用共享客户端。地址模式和重试设置见[HTTP 下游客户端](#http-下游客户端)。
@@ -171,7 +171,7 @@ cp -n "$baize_dir/build/service/Makefile" ./Makefile
 | `make package-test` | 先生成文档，再使用 `with_openapi` 输出测试包到 `output-test/` |
 | `make openapi` | 仅生成文档到宿主的 `openapi/` |
 
-如果宿主有 `deploy/openresty/`，`make package` 和 `make package-test` 会将其原样复制到各自输出目录的 `deploy/openresty/`，缺失时跳过。打包不会重新生成配置或重载网关。
+`deploy.example/` 只存放网关和监控接入模板。生产包与测试包均不复制该目录或旧版 `deploy/`。升级 Baize 不会自动迁移已有项目。若原先从业务包读取配置，请改由部署侧独立维护，并使用新的空输出目录打包，避免带入旧文件。
 
 也可以单独运行各阶段。`make check-release` 检查生产编译依赖中是否含有 Swag。`make build-release` 先执行这项检查，再编译生产程序。
 `make build-test` 先执行 `openapi`，再编译带文档的程序。两个编译目标分别将程序写入对应输出目录的 `bin/`，控制程序和示例配置在组包阶段安装。
@@ -307,21 +307,42 @@ go run .
 
 | 指标 | 应用侧标签 | 统计内容 |
 | --- | --- | --- |
+| `baize_http_server_completed_requests_total` | 无 | 进程观测到的已完成请求总数，初始为 0 |
 | `baize_http_server_errors_total` | 无 | 进程返回 5xx 的请求总数，初始为 0 |
 | `baize_http_server_recovered_panics_total` | 无 | 进程恢复的 panic 总数，初始为 0 |
 | `baize_http_server_requests_total` | `method`、`route`、`status_class` | 各状态类别的请求数 |
 | `baize_http_server_request_duration_seconds` | `method`、`route` | 请求耗时直方图，单位为秒 |
 | `baize_http_server_recovered_panics_by_route_total` | `method`、`route` | 按路由定位已恢复的 panic |
 
-告警使用前两项。首次抓取到零值后，`increase(baize_http_server_recovered_panics_total[5m]) > 0` 可识别窗口内的首次增长。进程启动到首次抓取之间的异常仍需结合日志排查。panic 恢复后返回 500 时两项各增加一次，若已提交 2xx 响应则仅增加 panic 计数。两项不能相加作为错误请求总数。
+每个被观察的请求结束时计一次，包括中断和恢复了 panic 的请求。探针、内置 OpenAPI 文档和成功 Hijack 的请求跳过统计。
 
-路由明细按需创建。路由用模板（如 `/orders/:id`），未匹配请求归入 `unmatched`，非常用方法归入 `OTHER`。`status_class` 取值为 `1xx` 到 `5xx`、`aborted` 或 `unknown`。探针、内置 OpenAPI 文档和成功 Hijack 的请求跳过统计。
+服务级 QPS 和 5xx 占比使用进程级计数，避免遗漏新路由在首次抓取前的请求。切换查询前，确认统计范围内所有启用 HTTP 采集的实例都已导出 `baize_http_server_completed_requests_total`。
+
+按环境和服务汇总最近 5 分钟的平均 QPS。
+
+```promql
+sum by (env, service) (rate(baize_http_server_completed_requests_total{job="baize"}[5m]))
+```
+
+计算相同范围的 5xx 占比，无请求时不显示比例。
+
+```promql
+sum by (env, service) (rate(baize_http_server_errors_total{job="baize"}[5m]))
+/
+(sum by (env, service) (rate(baize_http_server_completed_requests_total{job="baize"}[5m])) > 0)
+```
+
+首次抓取前的增量无法从采样还原。首次抓取到零值后，`increase(baize_http_server_recovered_panics_total[5m]) > 0` 可识别窗口内的首次增长。恢复 panic 后返回 500 时，5xx 和 panic 各计一次。若已提交 2xx 响应，仍计一次 panic，不计入 5xx。不能将两者相加作为错误请求总数。
+
+路由明细按需创建。路由用模板（如 `/orders/:id`），未匹配请求归入 `unmatched`，非常用方法归入 `OTHER`。`status_class` 取值为 `1xx` 到 `5xx`、`aborted` 或 `unknown`。
 
 业务可在 `Plan.Prepare` 或服务的 `Build` 中用 [prometheusboot.FromContext(ctx)](bootstrap/prometheusboot/doc.go) 取得本次启动的独立注册表。配置 `disabledServices: [prometheus]` 后跳过配置读取和注册表创建，业务应在返回 `ok == false` 时跳过注册。
 
 业务指标使用自己的前缀。保留 `go_`、`process_`、`baize_` 及其派生名，避免直方图首次产生样本后才发生冲突。自定义采集器应并发安全，直接读取内存快照，远程统计由后台任务更新。取消请求无法中止正在执行的采集。性能回归可运行 `go test -run '^$' -bench '^BenchmarkHTTP' -benchmem ./bootstrap/prometheusboot`。
 
-脚手架按项目生成 `deploy/monitoring/config/prometheus/scrape.d/targets/baize/<项目名>.prod.yaml`，默认 `targets: []`。生产包和测试包都会携带所有环境的清单，均不会自动发布。正式交付使用新的空输出目录。若输出目录中有源目录已移除的目标清单，打包会报错并保留旧文件。待 Qilin 提供统一抓取任务后，按[监控接入说明](build/service/monitoring/README.md)只交付对应项目和环境的单份清单。跨主机或容器抓取时，改用监控端可达的内网地址并限制访问来源。
+脚手架生成 `deploy.example/monitoring/config/prometheus/scrape.d/targets/baize/<项目名>.prod.yaml`，默认 `targets: []`。首次接入时将模板复制到部署侧，按环境维护 `<项目名>.<环境>.yaml`。扩缩容时直接更新对应集群的清单，无需重新构建业务程序。
+
+Qilin 的 `baize-monitoring` 和 `baize-monitoring-nats` 均提供统一的 `baize` 抓取任务。跨主机或容器抓取时，改用监控端可达的内网地址并限制访问来源。按[监控接入说明](build/service/monitoring/README.md)在部署侧填写实际目标，预检并发布对应项目和环境的单份清单。
 
 ### HTTP 下游客户端
 

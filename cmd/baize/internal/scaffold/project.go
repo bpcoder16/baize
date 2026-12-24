@@ -70,6 +70,7 @@ var serviceTypes = []serviceSpec{
 	{"http", false, ""},
 	{"cron", false, ""},
 	{"pprof", false, ""},
+	{"prometheus", false, ""},
 	{"nats-consumer", true, "nats"},
 	{"realtime", true, ""},
 }
@@ -248,8 +249,16 @@ func (p *project) selectResources(selection []string) (map[string]string, error)
 	return resourceReferences, nil
 }
 
+func realtimePort(index int) int {
+	port := 8881 + index
+	// 始终为 pprof 和 Prometheus 保留端口，增减这两项不影响 Realtime 的分配。
+	if port >= 18880 {
+		port += 2
+	}
+	return port
+}
+
 func (p *project) selectServices(selection []string, resourceReferences map[string]string) error {
-	port := 8889
 	realtimePrefixes := map[string]bool{"default": true}
 	for _, raw := range selection {
 		kind, name, named := strings.Cut(raw, ":")
@@ -281,13 +290,14 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 		case "cron":
 			call = "cronboot.Service(cronrouter.Registry)"
 			p.configs = append(p.configs, configFile{sample: "cron", name: "cron"})
-		case "pprof":
-			call = "pprofboot.Service()"
-			p.configs = append(p.configs, configFile{sample: "pprof", name: "pprof"})
+		case "pprof", "prometheus":
+			call = kind + "boot.Service()"
+			p.configs = append(p.configs, configFile{sample: kind, name: kind})
 		case "nats-consumer":
 			call = fmt.Sprintf("natsboot.ConsumerService(%s, natsrouter.JetStream, natsrouter.Core)", resourceReference)
 			p.configs = append(p.configs, configFile{sample: "nats-register.default", name: "nats-register." + name})
 		case "realtime":
+			port := realtimePort(len(p.RealtimeInstances))
 			if port > 65535 {
 				return fmt.Errorf("Realtime 实例超过可分配的端口数")
 			}
@@ -296,7 +306,6 @@ func (p *project) selectServices(selection []string, resourceReferences map[stri
 			p.RealtimeInstances = append(p.RealtimeInstances, realtimeInstance{namedInstance: instance, Port: port})
 			call = fmt.Sprintf("realtimeboot.Service(realtimeinfra.%sName, realtime.New%sServer)", instance.Prefix, instance.Prefix)
 			p.configs = append(p.configs, configFile{sample: "realtime.app", name: "realtime." + name, port: port})
-			port++
 		}
 		p.ServiceCalls = append(p.ServiceCalls, call)
 	}

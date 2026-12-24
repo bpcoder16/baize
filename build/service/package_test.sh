@@ -66,7 +66,7 @@ cmp output/bin/example release/bin/example
 cmp output-test/bin/example test/bin/example
 for out in release test; do
     diff -r conf.example "$out/conf.example"
-    [[ ! -e "$out/deploy/openresty" && ! -e "$out/deploy/monitoring" ]]
+    [[ ! -e "$out/deploy" && ! -e "$out/deploy.example" ]]
     [[ -x "$out/bin/control" && -x "$out/bin/supervise" && -d "$out/status/example" ]]
     cmp "$template/supervise" "$out/bin/supervise"
     [[ -x "$out/bin/deploy_local_node.sh" ]]
@@ -77,51 +77,30 @@ for out in release test; do
     grep -Fxq example "$out/bin/.binary-name"
 done
 
-# 只交付宿主维护的网关和监控目录，保留自定义文件、隐藏文件和空目录。
-mkdir -p deploy/openresty/lua/lib/order-service deploy/openresty/conf.d/baize/order-service/empty
-printf '# Gateway\n' > deploy/openresty/README.md
-printf 'server { server_name custom.example.invalid; }\n' > deploy/openresty/conf.d/10-order-service.conf
-printf 'local check = require "qilin.baize_ready"\ncheck("custom_http", "order-service", 200)\n' > deploy/openresty/lua/lib/order-service/healthcheck.lua
-printf 'upstream custom_http { server 127.0.0.1:8880; keepalive 32; }\n' > deploy/openresty/conf.d/baize/order-service/upstream.conf
-printf 'location /v1/ { proxy_pass http://custom_http; }\n' > deploy/openresty/conf.d/baize/order-service/location.conf
-targets=deploy/monitoring/config/prometheus/scrape.d/targets/baize
-mkdir -p "$targets"
-printf '# Monitoring\n' > deploy/monitoring/README.md
-printf '%s\n' '- targets: ["10.0.0.11:18881"]' > "$targets/order-service.prod.yaml"
-printf '%s\n' '- targets: ["10.0.0.12:18881"]' > "$targets/order-service.test.yaml"
-touch deploy/openresty/.example deploy/monitoring/.example deploy/unrelated.txt
+# 项目接入模板与旧版部署目录都由宿主管理，任何构建类型都不复制。
+targets=monitoring/config/prometheus/scrape.d/targets/baize
+for dir in deploy.example deploy; do
+    mkdir -p "$dir/openresty/conf.d" "$dir/$targets"
+    printf 'server { server_name order-service.example.invalid; }\n' > "$dir/openresty/conf.d/10-order-service.conf"
+    printf '%s\n' '- targets: []' > "$dir/$targets/order-service.prod.yaml"
+done
 run_make -j2 package package-test
 for out in output output-test; do
-    diff -r deploy/openresty "$out/deploy/openresty"
-    diff -r deploy/monitoring "$out/deploy/monitoring"
-    [[ ! -e "$out/deploy/unrelated.txt" ]]
-done
-
-# 构建类型不决定监控环境。复用输出目录时拒绝混入已下线的目标，也不要删除旧文件。
-mv "$targets/order-service.test.yaml" retired.test.yaml
-for goal in package package-test; do
-    if run_make "$goal" BINARY_NAME=stale-build >stale.log 2>&1; then
-        echo "accepted retired monitoring targets: $goal" >&2
+    if [[ -e "$out/deploy" || -e "$out/deploy.example" ]]; then
+        echo "unexpected deployment files in $out" >&2
         exit 1
     fi
-    grep -Fq 'order-service.test.yaml' stale.log
 done
+
+# 复用旧输出目录时，已下线的目标不阻止打包，也不应被清理。
 for out in output output-test; do
-    cmp retired.test.yaml "$out/$targets/order-service.test.yaml"
-    [[ ! -e "$out/bin/stale-build" ]]
+    mkdir -p "$out/deploy/$targets"
+    printf 'keep me\n' > "$out/deploy/$targets/retired.prod.yaml"
 done
-# 同时指定编译和打包目标时，编译步骤仍应在落盘前发现已下线的清单。
-if run_make build-release package BINARY_NAME=stale-build >stale.log 2>&1; then
-    echo 'accepted retired monitoring targets with explicit build-release' >&2
-    exit 1
-fi
-grep -Fq 'order-service.test.yaml' stale.log
-[[ ! -e output/bin/stale-build ]]
-run_make -j2 package package-test OUTDIR="$work/new release" TEST_OUTDIR="$work/new test"
-for out in "new release" "new test"; do
-    diff -r "$targets" "$out/$targets"
+run_make -j2 package package-test
+for out in output output-test; do
+    grep -Fxq 'keep me' "$out/deploy/$targets/retired.prod.yaml"
 done
-mv retired.test.yaml "$targets/order-service.test.yaml"
 
 # 单独编译以请求的平台为准，只有测试版携带文档标签。
 for os in linux darwin; do
@@ -180,13 +159,11 @@ grep -Fxq renamed output/bin/.binary-name
 cmp conf.example/app.yaml output/conf.example/app.yaml
 cmp "$template/control" output/bin/control
 
-# 正式交付使用新的空目录。没有网关时仍需单独交付监控配置。
-mv deploy/openresty saved-openresty
+# 正式交付使用新的空目录，避免混入上次构建的文件。
 run_make package BINARY_NAME=renamed OUTDIR="$work/clean release"
 [[ -x "clean release/bin/renamed" && ! -e "clean release/bin/example" ]]
 [[ ! -e "clean release/conf.example/retired.yaml" && ! -e "clean release/.baize-package.json" ]]
-[[ ! -e "clean release/deploy/openresty" ]]
-diff -r deploy/monitoring "clean release/deploy/monitoring"
+[[ ! -e "clean release/deploy" && ! -e "clean release/deploy.example" ]]
 
 # SQLite 宿主需要使用目标平台的 C 编译器。
 run_make build-release SERVICE_CGO_ENABLED=1 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" OUTDIR="$work/native"

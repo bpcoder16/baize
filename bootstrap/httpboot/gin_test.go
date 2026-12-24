@@ -1,6 +1,7 @@
 package httpboot_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +12,11 @@ import (
 	"testing"
 
 	"github.com/bpcoder16/baize/bootstrap/httpboot"
+	"github.com/bpcoder16/baize/bootstrap/internal/httpobserve"
+	"github.com/bpcoder16/pixiu/httpobs"
 	"github.com/bpcoder16/pixiu/infra/env"
 	"github.com/bpcoder16/pixiu/infra/ginx"
+	"github.com/bpcoder16/pixiu/logit"
 	"github.com/gin-gonic/gin"
 	"github.com/swaggo/swag"
 )
@@ -107,6 +111,9 @@ cors:
 	if buildErr != nil {
 		t.Fatal(buildErr)
 	}
+	if service.Name != decl.Name {
+		t.Fatalf("HTTP 服务名称 = %q，期望 %q", service.Name, decl.Name)
+	}
 	if calls != 1 || engine == nil || gin.Mode() != mode {
 		t.Fatalf("注册次数 %d，Gin 模式 %s", calls, gin.Mode())
 	}
@@ -194,5 +201,30 @@ cors:
 		if w.Code != tc.status {
 			t.Fatalf("启用 requireLogID 后，logId=%q 返回 %d，预期 %d", tc.id, w.Code, tc.status)
 		}
+	}
+
+	// 即使关闭访问日志，观察回调也应收到请求上下文和完整结果。
+	write("gin.yaml", "disableAccessLog: true\n")
+	var observed int
+	var got httpobs.RequestResult
+	var logID string
+	ctx := httpobserve.WithFactory(t.Context(), func() (httpobs.Observer, error) {
+		return func(ctx context.Context, result httpobs.RequestResult) {
+			observed++
+			got = result
+			logID, _ = logit.LogIDFromContext(ctx)
+		}, nil
+	})
+	if _, err := decl.Build(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	engine.GET("/orders/:id", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	req = httptest.NewRequest(http.MethodGet, "/orders/42", nil)
+	req.RemoteAddr = "192.0.2.10:1234"
+	req.Header.Set(ginx.TraceHeader, "request-id")
+	engine.ServeHTTP(httptest.NewRecorder(), req)
+	if observed != 1 || logID != "request-id" || got.Route != "/orders/:id" ||
+		got.Bytes != 2 || got.ClientIP != "192.0.2.10" {
+		t.Fatalf("HTTP 观察次数=%d，日志 ID=%q，结果=%+v", observed, logID, got)
 	}
 }

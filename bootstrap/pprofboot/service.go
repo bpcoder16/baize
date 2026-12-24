@@ -20,7 +20,7 @@ import (
 
 // config 对应 pprof.yaml。默认开放的端点用指针区分省略和显式关闭。
 type config struct {
-	// Addr 指定诊断服务的监听地址，默认 127.0.0.1:6060，仅允许回环 IP 和非零端口。
+	// Addr 指定诊断服务的监听地址，默认 127.0.0.1:18880，仅允许回环 IP 和非零端口。
 	Addr string `mapstructure:"addr"`
 	// CPU 控制 profile 端点，默认开放。按请求采样 1～30 秒，默认 30 秒，另预留 3 秒写入。
 	CPU *bool `mapstructure:"cpu"`
@@ -45,7 +45,7 @@ func readConfig(dir string) (string, pprofx.Config, error) {
 		return "", pprofx.Config{}, err
 	}
 	if cfg.Addr == "" {
-		cfg.Addr = "127.0.0.1:6060"
+		cfg.Addr = "127.0.0.1:18880"
 	}
 	// 不解析主机名，避免校验和实际监听时解析出不同地址。
 	addr, err := netip.ParseAddrPort(cfg.Addr)
