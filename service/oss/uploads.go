@@ -191,16 +191,45 @@ func (s *Uploads) urlMap(ctx context.Context, ids []uint64, preferWatermark bool
 		return nil, err
 	}
 	urls := make(map[uint64]string, len(records))
+	type privateURL struct {
+		id       uint64
+		key, url string
+	}
+	var private []privateURL
 	for _, record := range records {
 		key := record.ObjectKey
 		if preferWatermark && record.WatermarkObjectKey != "" {
 			key = record.WatermarkObjectKey
+		}
+		if record.BucketType == "private" {
+			private = append(private, privateURL{id: record.ID, key: key})
+			continue
 		}
 		objectURL, urlErr := s.objectURL(ctx, record.BucketType, key)
 		if urlErr != nil {
 			return nil, urlErr
 		}
 		urls[record.ID] = objectURL
+	}
+	if len(private) == 0 {
+		return urls, nil
+	}
+	// 私有地址在本地签发，小批次串行处理可省去调度开销。
+	limit := 1
+	if len(private) >= 8 {
+		limit = 4
+	}
+	// 每个签名只写自己的结果，全部成功后再串行合并，避免并发写 map。
+	err = conc.ForEach(ctx, private, limit, func(ctx context.Context, item *privateURL) error {
+		signed, err := s.objectURL(ctx, "private", item.key)
+		item.url = signed
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range private {
+		urls[item.id] = item.url
 	}
 	return urls, nil
 }

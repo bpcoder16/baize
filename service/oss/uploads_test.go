@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 	"uuid"
 
+	"github.com/aliyun/credentials-go/credentials"
 	"github.com/bpcoder16/baize/constant"
 	"github.com/bpcoder16/baize/internal/testdb"
 	model "github.com/bpcoder16/baize/model/oss"
@@ -272,6 +274,163 @@ func TestAllCompleted(t *testing.T) {
 			cancel()
 			if got, err := uploads.AllCompleted(canceled, "files", []uint64{1}); got || !errors.Is(err, context.Canceled) {
 				t.Errorf("取消查询得到 %v, %v，预期 false, context.Canceled", got, err)
+			}
+		})
+	}
+}
+
+type slowSigningCredential struct{ credentials.Credential }
+
+func (slowSigningCredential) GetCredential() (*credentials.CredentialModel, error) {
+	time.Sleep(time.Millisecond)
+	return &credentials.CredentialModel{AccessKeyId: new("test-id"), AccessKeySecret: new("test-secret")}, nil
+}
+
+func urlMapUploads(t testing.TB, credential credentials.Credential) *Uploads {
+	t.Helper()
+	cfg := ossx.Config{
+		Name: "url-map", Region: "cn-shanghai", Bucket: "private-bucket",
+		Endpoint: "http://127.0.0.1", Credential: credential,
+	}
+	if credential == nil {
+		cfg.AccessKeyID, cfg.AccessKeySecret = "test-id", "test-secret"
+	}
+	client, err := ossx.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return &Uploads{
+		config:  Config{PublicBucketCDN: "https://cdn.example.com", PrivateBucketURLExpires: new(time.Minute)},
+		buckets: bucketServices{private: &Service{oss: client}},
+	}
+}
+
+func TestURLMapPrivateBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := urlMapUploads(t, slowSigningCredential{})
+		const size = 32
+		records := []model.ObjectRef{{ID: 1, BucketType: "public", ObjectKey: "public #1"}}
+		for i := range size {
+			records = append(records, model.ObjectRef{
+				ID: uint64(i + 2), BucketType: "private", ObjectKey: "origin", WatermarkObjectKey: fmt.Sprintf("wm/%d", i),
+			})
+		}
+		find := func(context.Context, []uint64, bool) ([]model.ObjectRef, error) { return records, nil }
+		// 每次获取凭据在虚拟时钟上等待 1ms，只有在途签名都阻塞后时钟才会前进。
+		start := time.Now()
+		got, err := s.urlMap(t.Context(), nil, true, find)
+		if err != nil || len(got) != len(records) || got[1] != "https://cdn.example.com/public%20%231" {
+			t.Fatalf("混合地址返回 %d 项，错误 %v", len(got), err)
+		}
+		if elapsed := time.Since(start); elapsed != size/4*time.Millisecond {
+			t.Errorf("私有地址应每次最多并发签发 4 项，%d 项耗时 %v", size, elapsed)
+		}
+		for _, record := range records[1:] {
+			u, err := url.Parse(got[record.ID])
+			if err != nil || u.Path != "/private-bucket/"+record.WatermarkObjectKey || u.Query().Get("x-oss-signature") == "" {
+				t.Fatalf("记录 %d 的私有地址与水印对象不符", record.ID)
+			}
+		}
+		// 首条公有对象不计入阈值。7 个私有对象串行，恰好 8 个时分两轮签完。
+		for _, tc := range []struct {
+			private int
+			want    time.Duration
+		}{
+			{7, 7 * time.Millisecond},
+			{8, 2 * time.Millisecond},
+		} {
+			batch := records[:1+tc.private]
+			findBatch := func(context.Context, []uint64, bool) ([]model.ObjectRef, error) { return batch, nil }
+			start := time.Now()
+			got, err := s.urlMap(t.Context(), nil, false, findBatch)
+			if elapsed := time.Since(start); err != nil || len(got) != len(batch) || elapsed != tc.want {
+				t.Fatalf("%d 个私有对象返回 %d 项，耗时 %v，期望 %v，错误 %v", tc.private, len(got), elapsed, tc.want, err)
+			}
+		}
+		if err := s.buckets.private.oss.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if partial, err := s.urlMap(t.Context(), nil, false, find); !errors.Is(err, ossx.ErrClosed) || partial != nil {
+			t.Fatalf("批量签名失败时应放弃全部地址，实际返回 %d 项，错误 %v", len(partial), err)
+		}
+	})
+}
+
+type interruptedSigningCredential struct {
+	slowSigningCredential
+	calls, active atomic.Int32
+	interrupt     func() error
+}
+
+func (c *interruptedSigningCredential) GetCredential() (*credentials.CredentialModel, error) {
+	c.active.Add(1)
+	defer c.active.Add(-1)
+	// 第一轮已签完，第二轮的四个任务都开始后，在其他三个返回前触发中断。
+	if c.calls.Add(1) == 5 {
+		time.Sleep(time.Millisecond / 2)
+		if err := c.interrupt(); err != nil {
+			return nil, err
+		}
+	}
+	return c.slowSigningCredential.GetCredential()
+}
+
+func TestURLMapPrivateBatchInterrupted(t *testing.T) {
+	records := make([]model.ObjectRef, 12)
+	for i := range records {
+		records[i] = model.ObjectRef{ID: uint64(i + 1), BucketType: "private", ObjectKey: fmt.Sprintf("files/%d", i)}
+	}
+	find := func(context.Context, []uint64, bool) ([]model.ObjectRef, error) { return records, nil }
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"credential failure", errors.New("credential unavailable")},
+		{"parent canceled", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				credential := &interruptedSigningCredential{interrupt: func() error {
+					if tc.want == context.Canceled {
+						cancel()
+						return nil
+					}
+					return tc.want
+				}}
+				s := urlMapUploads(t, credential)
+				got, err := s.urlMap(ctx, nil, false, find)
+				if got != nil || !errors.Is(err, tc.want) {
+					t.Fatalf("中断后应放弃已签发的地址并保留 %v，实际返回 %d 项，错误 %v", tc.want, len(got), err)
+				}
+				if tc.want != context.Canceled && ctx.Err() != nil {
+					t.Fatalf("签名失败不应取消父 context，得到 %v", ctx.Err())
+				}
+				if calls, active := credential.calls.Load(), credential.active.Load(); calls != 8 || active != 0 {
+					t.Fatalf("应等待在途签名结束并跳过第三轮，实际调用 %d 次，仍在执行 %d 个", calls, active)
+				}
+			})
+		})
+	}
+}
+
+// 复用已查出的对象，单独测量私有地址签发和 map 汇总的开销。
+func BenchmarkPrivateURLMap(b *testing.B) {
+	s := urlMapUploads(b, nil)
+	for _, size := range []int{1, 2, 4, 8, 16, 100} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			records := make([]model.ObjectRef, size)
+			for i := range records {
+				records[i] = model.ObjectRef{ID: uint64(i + 1), BucketType: "private", ObjectKey: fmt.Sprintf("files/20260101/%032d.json", i)}
+			}
+			find := func(context.Context, []uint64, bool) ([]model.ObjectRef, error) { return records, nil }
+			b.ReportAllocs()
+			for b.Loop() {
+				if got, err := s.urlMap(b.Context(), nil, false, find); err != nil || len(got) != size {
+					b.Fatalf("生成私有地址失败 %v", err)
+				}
 			}
 		})
 	}

@@ -7,7 +7,8 @@ require (
 	github.com/alibabacloud-go/tea v1.5.4
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
-	github.com/bpcoder16/pixiu v1.0.17
+	github.com/aliyun/credentials-go v1.4.14
+	github.com/bpcoder16/pixiu v1.0.18
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-co-op/gocron-redis-lock/v2 v2.2.1
 	github.com/go-co-op/gocron/v2 v2.23.2
@@ -39,7 +40,6 @@ require (
 	github.com/alibabacloud-go/elasticsearch-20170613/v6 v6.4.2 // indirect
 	github.com/alibabacloud-go/sts-20150401/v2 v2.1.0 // indirect
 	github.com/alibabacloud-go/tea-utils/v2 v2.0.10 // indirect
-	github.com/aliyun/credentials-go v1.4.14 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
