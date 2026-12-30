@@ -154,7 +154,27 @@ func TestRetryPendingIsolatesAttemptAndCleanupTimings(t *testing.T) {
 	if err := db.Table("baize_outbox").Where("id > 0").Update("created_at", time.Now().AddDate(0, 0, -31)).Error; err != nil {
 		t.Fatal(err)
 	}
-	round := logit.NewDurationScope(t.Context())
+	// 分页和清理都只查询 ID，其中清理会加行锁。等 GORM 的 Trace 完成后再检查耗时。
+	var queries []context.Context
+	var scans, cleanups int
+	if err := db.Callback().Query().After("gorm:query").Register("test:outbox_id_queries", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]int64); !ok {
+			return
+		}
+		ctx := tx.Statement.Context
+		queries = append(queries, ctx)
+		if _, locked := tx.Statement.Clauses["FOR"]; locked {
+			cleanups++
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 3*time.Second {
+				t.Error("清理批次应保留 3 秒超时")
+			}
+		} else {
+			scans++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	round := logit.NewRequestScope(t.Context(), "retry-round")
 	logit.AddDownstreamDurationAuto(round, "publish", time.Millisecond)
 	published := 0
 	worker := newWorker(t, store, func(ctx context.Context, d model.Delivery) error {
@@ -175,6 +195,17 @@ func TestRetryPendingIsolatesAttemptAndCleanupTimings(t *testing.T) {
 	}
 	if published != 3 || remaining != 0 {
 		t.Fatalf("应发布并清理全部 3 条任务，实际发布 %d 条、剩余 %d 条", published, remaining)
+	}
+	if scans == 0 || cleanups == 0 {
+		t.Fatalf("未覆盖分页和清理查询，分页=%d，清理=%d", scans, cleanups)
+	}
+	for _, ctx := range queries {
+		if id, _ := logit.LogIDFromContext(ctx); id != "retry-round" {
+			t.Errorf("分页或清理未保留整轮 logId，得到 %q", id)
+		}
+		if sql, _ := countRetryDurations(ctx); sql != 0 {
+			t.Errorf("分页或清理无需汇总，仍登记了 %d 条 SQL 耗时", sql)
+		}
 	}
 	if sql, pub := countRetryDurations(round); sql != 0 || pub != 1 {
 		t.Errorf("整轮应只保留原有的发布耗时，SQL=%d，发布=%d", sql, pub)

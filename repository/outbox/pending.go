@@ -6,7 +6,6 @@ import (
 	"github.com/bpcoder16/baize/constant"
 	outboxerr "github.com/bpcoder16/baize/error/outbox"
 	"github.com/bpcoder16/pixiu/logit"
-	"gorm.io/gorm"
 )
 
 // PendingCursor 记录一次指定类型的扫描进度。零值开始新一遍，复制值可取得独立快照。
@@ -25,15 +24,13 @@ func (s *Store) ResumePending(ctx context.Context, handlerType constant.OutboxHa
 	if sessionErr != nil {
 		return sessionErr
 	}
-	pending := db.Where("status = ? AND handler_type = ?", constant.OutboxPending, handlerType)
-	// 复用同一从库，每次查询独立计时，避免整轮累积所有分页的 SQL 明细。
-	query := func() *gorm.DB {
-		return pending.WithContext(logit.NewDurationScope(ctx))
-	}
+	// 分页不汇总 SQL 耗时。用 WithContext 保留公共条件，上界和各页查询独立派生。
+	pending := db.Where("status = ? AND handler_type = ?", constant.OutboxPending, handlerType).
+		WithContext(logit.WithoutDuration(ctx))
 	if cursor.after == cursor.upper {
 		// 扫描跨轮时沿用原上界，即使新任务持续入队，也能回到较小的 ID。
 		var upper []int64
-		if err := query().Order("id DESC").Limit(1).Pluck("id", &upper).Error; err != nil {
+		if err := pending.Order("id DESC").Limit(1).Pluck("id", &upper).Error; err != nil {
 			return err
 		}
 		*cursor = PendingCursor{}
@@ -44,7 +41,7 @@ func (s *Store) ResumePending(ctx context.Context, handlerType constant.OutboxHa
 	}
 	for cursor.after < cursor.upper {
 		var ids []int64
-		if err := query().Where("id > ? AND id <= ?", cursor.after, cursor.upper).Order("id").Limit(batchSize).Pluck("id", &ids).Error; err != nil {
+		if err := pending.Where("id > ? AND id <= ?", cursor.after, cursor.upper).Order("id").Limit(batchSize).Pluck("id", &ids).Error; err != nil {
 			return err
 		}
 		if len(ids) == 0 {

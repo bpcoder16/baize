@@ -19,10 +19,12 @@ func inCleanupWindow(now time.Time) bool {
 
 func (s *Store) cleanFinished(ctx context.Context, db *gorm.DB, handlerType constant.OutboxHandlerType, batchSize int) error {
 	cutoff := time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Microsecond)
+	// 清理不汇总 SQL 耗时，保留整轮日志字段和取消信号。
+	ctx = logit.WithoutDuration(ctx)
 	for _, state := range []constant.OutboxStatus{constant.OutboxSucceeded, constant.OutboxFailed} {
 		for inCleanupWindow(time.Now().In(s.cfg.Location)) {
-			// 每批独立计时并限制占用连接和等待锁的时间，已提交批次在取消或后续失败时仍有效。
-			batchCtx, cancel := context.WithTimeout(logit.NewDurationScope(ctx), 3*time.Second)
+			// 每批单独限制占用连接和等待锁的时间，已提交批次在取消或后续失败时仍有效。
+			batchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			count, err := s.deleteFinishedBatch(db.WithContext(batchCtx), handlerType, state, cutoff, batchSize)
 			cancel()
 			if err != nil {
