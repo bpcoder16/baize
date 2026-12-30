@@ -17,6 +17,8 @@ import (
 // Run 会设置进程级 time.Local，应在启动读取本地时间或写日志的 goroutine 之前调用。
 // 未声明服务时执行一次性任务。已声明的服务全部禁用时返回 apprun.ErrNoServices，跳过资源初始化。
 // 常驻期间由 ctx 通知停机。
+// 若 errors.Is(err, lifecycle.ErrCloseTimeout) 为真，资源回收已超时，部分关闭回调可能仍在执行。
+// 宿主须立即以非零状态退出进程，不得因打印错误或等待回调结束而阻塞退出。
 func Run(ctx context.Context, path string, plan Plan) (err error) {
 	if ctx == nil {
 		return apprun.ErrNilContext

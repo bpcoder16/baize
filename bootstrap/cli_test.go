@@ -1,14 +1,19 @@
 package bootstrap_test
 
 import (
+	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bpcoder16/baize/bootstrap"
 	"github.com/bpcoder16/baize/bootstrap/httpboot"
 	"github.com/bpcoder16/baize/bootstrap/realtimeboot"
 	"github.com/bpcoder16/baize/service/realtime"
+	"github.com/bpcoder16/pixiu/lifecycle"
 )
 
 func TestExampleHealthAddresses(t *testing.T) {
@@ -83,22 +88,87 @@ func TestHealthTargetsCLI(t *testing.T) {
 }
 
 func TestRunCLIExitCodes(t *testing.T) {
-	originalArgs := os.Args
-	t.Cleanup(func() { os.Args = originalArgs })
-	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	originalArgs, originalStderr := os.Args, os.Stderr
+	t.Cleanup(func() { os.Args, os.Stderr = originalArgs, originalStderr })
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.yaml")
 
 	for _, tc := range []struct {
-		args []string
-		want int
+		args        []string
+		want        int
+		checkStderr bool
 	}{
-		{[]string{"-h"}, 0},
-		{[]string{"--conf", missing}, 1},
-		{[]string{"-c", missing}, 1},
-		{[]string{"-unknown"}, 2},
+		{[]string{"-h"}, 0, false},
+		{[]string{"--conf", missing}, 1, true},
+		{[]string{"-c", missing}, 1, true},
+		{[]string{"-unknown"}, 2, false},
 	} {
 		os.Args = append([]string{"demo"}, tc.args...)
-		if got := bootstrap.RunCLI(bootstrap.Plan{}); got != tc.want {
+		var stderr *os.File
+		if tc.checkStderr {
+			var err error
+			stderr, err = os.CreateTemp(dir, "stderr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stderr = stderr
+		}
+		got := bootstrap.RunCLI(bootstrap.Plan{})
+		os.Stderr = originalStderr
+		if got != tc.want {
 			t.Errorf("RunCLI(%v) = %d, want %d", tc.args, got, tc.want)
 		}
+		if stderr != nil {
+			if err := stderr.Close(); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(stderr.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Size() == 0 {
+				t.Errorf("RunCLI(%v) 未将配置错误写入 stderr", tc.args)
+			}
+		}
+	}
+}
+
+func TestRunCLIResourceCloseTimeout(t *testing.T) {
+	// RunCLI 初始化进程环境并接管信号，在子进程中单独捕获 stderr。
+	if os.Getenv("BAIZE_CLI_CLOSE_TIMEOUT") == "" {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRunCLIResourceCloseTimeout$")
+		cmd.Env = append(os.Environ(), "BAIZE_CLI_CLOSE_TIMEOUT=1")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if out, err := cmd.Output(); err != nil {
+			t.Fatalf("%v\n%s%s", err, out, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("资源回收超时后仍写入 stderr: %s", stderr.String())
+		}
+		return
+	}
+
+	t.Chdir(t.TempDir())
+	const config = "env: {appName: test, runMode: debug, timeLocation: UTC, localIP: 127.0.0.1}\nlog: {format: text, hookStd: false}\nresourceCloseTimeout: 25ms\n"
+	if err := os.WriteFile("app.yaml", []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	os.Args = []string{"demo", "-c", "app.yaml"}
+	release := make(chan struct{})
+	defer close(release)
+	step := bootstrap.Resource{
+		Name: "slow-close",
+		Init: func(_ string, stack *lifecycle.Stack) error {
+			return stack.Register(func() error {
+				<-release
+				return nil
+			})
+		},
+	}
+	if code := bootstrap.RunCLI(bootstrap.Plan{Resources: []bootstrap.Resource{step}}); code != 1 {
+		t.Fatalf("资源回收超时后退出码 = %d，期望 1", code)
 	}
 }
