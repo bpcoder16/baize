@@ -8,7 +8,7 @@ require (
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/aliyun/alibabacloud-oss-go-sdk-v2 v1.6.2
 	github.com/aliyun/credentials-go v1.4.14
-	github.com/bpcoder16/pixiu v1.0.25
+	github.com/bpcoder16/pixiu v1.0.26
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-co-op/gocron-redis-lock/v2 v2.2.1
 	github.com/go-co-op/gocron/v2 v2.23.2
